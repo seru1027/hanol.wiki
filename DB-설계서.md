@@ -1,17 +1,16 @@
 # DB 설계서
 
-> **v0.1 초안** · 2026-10-02 · MySQL 8 / InnoDB / utf8mb4
+> **v0.1** · 2026-10-03 · MySQL 8 / InnoDB / utf8mb4
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 > 기준 문서: Figma `02 기능정의서` (MVP 17개, 기능 ID로 참조)
 
 처음부터 완성하지 않고 초안을 올린 뒤 버전을 올려가며 고칩니다.
-`[결정 필요 D?]`는 아직 정하지 않은 규칙이고, 지금은 임시값으로 두었습니다.
 
 ## 범위
 
 | 단계 | 테이블 |
 |---|---|
-| **MVP (이번 초안)** | `users`, `organizations`, `memberships`, `notices` |
+| **MVP (이번 버전)** | `users`, `organizations`, `memberships`, `notices` |
 | 핵심 기능 | Refresh Token 저장, 멤버십 변경(거절·역할 변경·추방·탈퇴·회장 위임) — 자리만 |
 | 추가 기능 | `audit_logs`, `dues`·`due_payments`, `schedules`, 새 공지 표시 — 자리만 |
 
@@ -41,9 +40,10 @@ erDiagram
         INT id PK
         INT user_id FK
         INT org_id FK
-        ENUM role "OWNER·ADMIN·MEMBER"
+        ENUM role "OWNER·ADMIN·MEMBER, PENDING이면 NULL"
         ENUM status "PENDING·ACTIVE·REJECTED"
-        DATETIME created_at
+        DATETIME requested_at
+        DATETIME joined_at "NULL = 아직 가입 전"
     }
     notices {
         INT id PK
@@ -57,6 +57,12 @@ erDiagram
 ```
 
 핵심은 **역할이 사용자가 아니라 `memberships`(사용자–조직 관계)에 붙는다**는 점입니다. 한 사람이 A 동아리에서는 회장, B 동아리에서는 일반 회원일 수 있습니다.
+
+## 공통 규칙
+
+- **시각**: 모두 `DATETIME`, UTC로 저장합니다. 커넥션 풀이 연결마다 세션 시간대를 `+00:00`으로 맞추므로 `CURRENT_TIMESTAMP`·`NOW()`도 UTC입니다. 화면이 브라우저 시간대로 바꿔 표시합니다.
+- **글자 수**: `VARCHAR(n)`의 n은 '글자' 수입니다. 서버 검증도 `[...str].length`(코드 포인트)로 세서 DB와 기준을 맞춥니다. (`'😀'.length`는 2, `[...'😀'].length`와 VARCHAR는 1)
+- **조직 데이터**: 조직에 속한 테이블은 모두 `org_id`를 가지며, 조회·수정·삭제 SQL에 항상 `org_id` 조건을 겁니다 (IDOR 방어).
 
 ## 테이블
 
@@ -86,12 +92,30 @@ erDiagram
 | id | INT UNSIGNED PK | 가입 승인 URL에 사용 |
 | user_id | FK → users | |
 | org_id | FK → organizations | |
-| role | ENUM NULL | OWNER·ADMIN·MEMBER |
+| role | ENUM NULL | OWNER·ADMIN·MEMBER. PENDING·REJECTED는 NULL |
 | status | ENUM | PENDING·ACTIVE·REJECTED |
-| created_at | DATETIME | 임시 (D5) |
+| requested_at | DATETIME | 신청 시각, 재신청 때 갱신 |
+| joined_at | DATETIME NULL | ACTIVE가 된 시각, 재신청 때 NULL |
 
 - `UNIQUE(user_id, org_id)`: 한 사람·한 조직은 1행. 재신청 시 행을 재사용
 - `INDEX(org_id, status)`: 신청 목록·회원 목록 조회용
+
+**기능별로 바뀌는 값**
+
+| 기능 | role | status | requested_at | joined_at |
+|---|---|---|---|---|
+| ORG-01 조직 생성 | OWNER | ACTIVE | 지금 | 지금 |
+| JOIN-02 가입 신청 (새 행) | NULL | PENDING | 지금 | NULL |
+| JOIN-02 재신청 (기존 행) | NULL로 | PENDING으로 | 지금으로 | NULL로 |
+| JOIN-04 가입 승인 | MEMBER로 | ACTIVE로 | 그대로 | 지금으로 |
+
+**정렬 기준**
+
+| 기능 | 정렬 |
+|---|---|
+| ORG-02 내 조직 목록 | `requested_at` (먼저 들어간 동아리가 앞) |
+| JOIN-03 가입 신청 목록 | `requested_at` (오래된 신청 먼저) |
+| MEMBER-01 회원 목록 | `role` → `joined_at` (회장 → 운영진 → 회원, 같은 역할은 가입 순). 가입일 = `joined_at` |
 
 ### notices — 공지 (NOTICE-01~05)
 
@@ -103,21 +127,21 @@ erDiagram
 | title | VARCHAR(100) | 1~100자 |
 | body | TEXT | 1~5,000자 일반 텍스트 |
 | created_at | DATETIME | 작성 시각 |
-| updated_at | DATETIME NULL | 수정된 적 없으면 NULL |
+| updated_at | DATETIME NULL | 수정된 적 없으면 NULL, NOTICE-04에서 기록 |
 
 - `INDEX(org_id, created_at)`: 공지 목록(조직별 최신순)용
 
-## 결정 필요
+## 설계 결정
 
-| ID | 질문 | 임시값 |
+| ID | 결정 | 이유 |
 |---|---|---|
-| D1 | 초대 코드를 `organizations` 칼럼으로 둘지, 별도 테이블로 뺄지 | 칼럼 |
-| D2 | PENDING 멤버십의 역할을 NULL로 둘지, MEMBER로 채울지 | NULL |
-| D3 | 회원 목록의 역할 정렬(회장 → 운영진 → 회원) 방법 | ENUM 선언 순서 |
-| D4 | 탈퇴·추방(핵심 기능)을 상태값으로 남길지, 행을 지울지 | 미반영 |
-| D5 | 행 재사용 시 남길 시각 (신청 시각·가입 시각, 회원 목록 가입일) | created_at 하나 |
-| D6 | 시각 저장 방식 (DATETIME/TIMESTAMP, UTC 보장 방법) | DATETIME |
-| D7 | 글자 수 기준 (JS `length`와 MySQL `VARCHAR`가 세는 방식이 다름) | 미정 |
+| D1 | 초대 코드는 `organizations`의 칼럼 | 조직당 1개, 재발급은 덮어쓰기, 미발급은 NULL이라 칼럼 하나로 충분. 만료·횟수 제한(학습용 확장)이 생기면 별도 테이블로 분리 |
+| D2 | PENDING·REJECTED의 역할은 NULL | 기능정의서상 '아직 역할 없음'. 재신청 때 이전 역할(예: 운영진)이 남아 승인 즉시 운영진이 되는 사고를 막음 |
+| D3 | 역할 정렬은 ENUM 선언 순서 (`ORDER BY role`) | 칼럼 추가 없이 OWNER → ADMIN → MEMBER. 선언 순서가 곧 정렬 순서라는 숨은 규칙이라 SQL 주석으로 명시 |
+| D4 | 탈퇴·추방은 행을 지우지 않고 상태값으로 | '기록이 남는 운영'이라는 핵심 가치. 핵심 기능 단계에서 status에 `LEFT`·`REMOVED` 추가 예정 |
+| D5 | `requested_at` + `joined_at` 두 칼럼 | 행을 재사용하므로 신청 시각과 가입 시각이 따로 필요. 회원 목록 가입일 = `joined_at` |
+| D6 | DATETIME + 세션 시간대 UTC 고정 | TIMESTAMP는 2038년 한계와 자동 시간대 변환으로 헷갈림. DATETIME은 받은 값 그대로 저장하므로 연결 시간대를 UTC로 고정하면 규칙이 하나 |
+| D7 | 글자 수는 코드 포인트 기준 (`[...str].length`) | JS `length`(UTF-16)와 VARCHAR(글자)의 차이를 없애 '100자'가 화면·서버·DB에서 같은 뜻이 되게 |
 
 ## SQL
 
@@ -126,14 +150,17 @@ erDiagram
 
 ```sql
 -- =============================================================
--- 35cheol DB 설계 v0.1 (초안)
+-- 35cheol DB 설계 v0.1
 -- 범위: MVP 기능 17개 (AUTH-01~04, ORG-01~03, JOIN-01~04, MEMBER-01, NOTICE-01~05)
--- 기준: Figma 02 기능정의서
+-- 기준: Figma 02 기능정의서, 설계 결정 D1~D7 (Wiki 'DB 설계서')
 --
 -- 실행: mysql -u root -p < server/src/db/schema.sql
 -- 주의: 초안 단계라 실행할 때마다 테이블을 지우고 다시 만든다 (데이터도 사라짐)
 --
--- `-- [결정 필요 D?]` 표시는 아직 정하지 않은 규칙이다. 지금은 임시값으로 두었다.
+-- 공통 규칙
+--   - 시각은 모두 DATETIME, UTC로 저장한다 (D6). 커넥션 풀이 세션 시간대를 UTC로 맞춘다
+--     → server/src/db/connection.js
+--   - 글자 수 제한은 VARCHAR의 '글자' 기준. 서버 검증도 [...str].length로 같은 기준을 쓴다 (D7)
 -- =============================================================
 
 CREATE DATABASE IF NOT EXISTS `35cheol`
@@ -157,7 +184,7 @@ CREATE TABLE users (
   login_id      VARCHAR(20)   NOT NULL,  -- 4~20자 영문·숫자, 소문자로 바꿔 저장
   name          VARCHAR(20)   NOT NULL,  -- 1~20자, 중복 허용
   password_hash CHAR(60)      NOT NULL,  -- bcrypt 해시는 항상 60자. 원문 저장 금지
-  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [결정 필요 D6] 시간 저장 방식
+  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_login_id (login_id)  -- 아이디 중복 → 409 (동시 가입도 1건만)
@@ -170,12 +197,12 @@ CREATE TABLE users (
 CREATE TABLE organizations (
   id          INT UNSIGNED  NOT NULL AUTO_INCREMENT,
   name        VARCHAR(30)   NOT NULL,  -- 앞뒤 공백 제거 후 1~30자, 중복 허용
-  -- [결정 필요 D1] 초대 코드를 이 테이블의 칼럼으로 둘지, 별도 테이블로 뺄지 (임시: 칼럼)
+  -- D1: 조직당 1개라 칼럼으로 둔다. 만료·횟수 제한(학습용 확장)이 생기면 별도 테이블로 분리
   invite_code CHAR(8)       NULL,      -- 8자리 대문자+숫자. NULL = 아직 발급 안 함. 재발급 = 덮어쓰기
-  created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [결정 필요 D6]
+  created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
   PRIMARY KEY (id),
-  UNIQUE KEY uq_organizations_invite_code (invite_code)  -- 코드만으로 조직을 찾으므로 서비스 전체에서 유일
+  UNIQUE KEY uq_organizations_invite_code (invite_code)  -- 코드만으로 조직을 찾으므로 서비스 전체에서 유일. NULL끼리는 겹쳐도 됨
 ) ENGINE = InnoDB;
 
 
@@ -184,18 +211,18 @@ CREATE TABLE organizations (
 --    (ORG-01·02·03, JOIN-02~04, MEMBER-01, 모든 조직 기능의 검문 ②③)
 -- -------------------------------------------------------------
 CREATE TABLE memberships (
-  id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
-  user_id    INT UNSIGNED  NOT NULL,
-  org_id     INT UNSIGNED  NOT NULL,
-  -- [결정 필요 D2] PENDING일 때 역할을 비워둘지(NULL), MEMBER로 채워둘지 (임시: NULL)
-  -- [결정 필요 D3] 회원 목록의 역할 정렬(회장 → 운영진 → 회원)을 무엇으로 할지
-  role       ENUM('OWNER', 'ADMIN', 'MEMBER')        NULL,
-  -- [결정 필요 D4] 탈퇴·추방을 상태값으로 남길지, 행을 지울지 (핵심 기능이지만 지금 모양에 영향)
-  status     ENUM('PENDING', 'ACTIVE', 'REJECTED')   NOT NULL,
-  -- [결정 필요 D5] 행을 재사용(재신청)하므로 어떤 시각을 남길지
-  --   - 신청 목록 정렬(JOIN-03): 신청 시각
-  --   - 내 조직 목록 정렬(ORG-02), 회원 목록 정렬·가입일(MEMBER-01): 가입 시각
-  created_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- 임시. [결정 필요 D6]
+  id           INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  user_id      INT UNSIGNED  NOT NULL,
+  org_id       INT UNSIGNED  NOT NULL,
+  -- D2: PENDING·REJECTED는 역할 없음(NULL). 승인(JOIN-04) 때 MEMBER, 조직 생성(ORG-01) 때 OWNER
+  --     재신청(JOIN-02)하면 다시 NULL로 → 이전 역할이 남아 승인 즉시 운영진이 되는 일을 막는다
+  -- D3: 선언 순서 = 정렬 순서. ORDER BY role 하면 OWNER → ADMIN → MEMBER (MEMBER-01). 순서를 바꾸지 말 것
+  role         ENUM('OWNER', 'ADMIN', 'MEMBER')        NULL,
+  -- D4: 탈퇴·추방은 행을 지우지 않고 상태값으로 남긴다. 핵심 기능 단계에서 'LEFT', 'REMOVED' 추가 예정
+  status       ENUM('PENDING', 'ACTIVE', 'REJECTED')   NOT NULL,
+  -- D5: 행을 재사용하므로 시각 두 개를 따로 둔다
+  requested_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- 신청 시각. 재신청 때 갱신. 신청 목록(JOIN-03)·내 조직 목록(ORG-02) 정렬
+  joined_at    DATETIME      NULL DEFAULT NULL,                   -- ACTIVE가 된 시각. 재신청 때 NULL로. 회원 목록 정렬·가입일(MEMBER-01)
 
   PRIMARY KEY (id),
   UNIQUE KEY uq_memberships_user_org (user_id, org_id),  -- 한 사람·한 조직은 1행 (재신청 시 재사용)
@@ -213,9 +240,9 @@ CREATE TABLE notices (
   id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
   org_id     INT UNSIGNED  NOT NULL,  -- 서버가 URL의 조직 ID로 넣는다. 모든 조회·수정·삭제의 조건
   author_id  INT UNSIGNED  NOT NULL,  -- 서버가 토큰의 사용자 ID로 넣는다
-  title      VARCHAR(100)  NOT NULL,  -- 앞뒤 공백 제거 후 1~100자  [결정 필요 D7] 글자 수 기준
-  body       TEXT          NOT NULL,  -- 1~5,000자 일반 텍스트, 입력 그대로 저장  [결정 필요 D7]
-  created_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [결정 필요 D6]
+  title      VARCHAR(100)  NOT NULL,  -- 앞뒤 공백 제거 후 1~100자
+  body       TEXT          NOT NULL,  -- 1~5,000자 일반 텍스트, 입력 그대로 저장 (TEXT 최대 65,535바이트)
+  created_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME      NULL DEFAULT NULL,  -- 수정된 적 없으면 NULL (NOTICE-02 '비움'). NOTICE-04에서 기록
 
   PRIMARY KEY (id),
@@ -230,7 +257,7 @@ CREATE TABLE notices (
 -- 이후 단계 (자리만 표시, 해당 단계에서 설계)
 -- -------------------------------------------------------------
 -- [핵심]   Refresh Token 저장 (AUTH-05)
--- [핵심]   거절·역할 변경·추방·탈퇴·회장 위임 (JOIN-05, MEMBER-02~05) → memberships 변경 가능성
+-- [핵심]   거절·역할 변경·추방·탈퇴·회장 위임 (JOIN-05, MEMBER-02~05) → memberships.status에 LEFT·REMOVED 추가 (D4)
 -- [추가 1] audit_logs — 감사 로그 (승인자·삭제자 기록이 여기로 넘어와 있음)
 -- [추가 2] dues, due_payments — 회비 (DECIMAL, 집계)
 -- [추가 3] schedules — 일정
@@ -244,4 +271,4 @@ CREATE TABLE notices (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-02 | MVP 4개 테이블 초안, 결정 필요 D1~D7 표시 ([aa1c653](https://github.com/seru1027/35cheol/commit/aa1c653)) |
+| v0.1 | 2026-10-03 | MVP 4개 테이블, 설계 결정 D1~D7 반영 ([efbc524](https://github.com/seru1027/35cheol/commit/efbc524)) |

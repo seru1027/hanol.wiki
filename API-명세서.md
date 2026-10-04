@@ -39,7 +39,7 @@
 
 | 상황 | 이름 | 예 |
 |---|---|---|
-| 성공 | `{기능}_SUCCESS` | `SIGNUP_SUCCESS` |
+| 성공 | `{기능}_SUCCESS` (조회는 `GET_{대상}_SUCCESS`) | `SIGNUP_SUCCESS`, `GET_ME_SUCCESS` |
 | 값이 없음 (없음·`null`·공백뿐) | `REQUIRED_{필드}` | `REQUIRED_LOGIN_ID` |
 | 문자열이 아님 | `INVALID_{필드}_TYPE` | `INVALID_LOGIN_ID_TYPE` |
 | 길이 범위 밖 | `INVALID_{필드}_LENGTH` | `INVALID_LOGIN_ID_LENGTH` |
@@ -66,7 +66,7 @@
 |---|---|---|---|---|
 | AUTH-01 | 회원가입 | POST | `/api/auth/signup` | ✅ 작성 |
 | AUTH-02 | 로그인 | POST | `/api/auth/login` | ✅ 작성 |
-| AUTH-03 | 내 정보 조회 | | | 예정 |
+| AUTH-03 | 내 정보 조회 | GET | `/api/auth/me` | ✅ 작성 |
 | AUTH-04 | 로그아웃 | | | 예정 |
 | ORG-01 | 조직 생성 | | | 예정 |
 | ORG-02 | 내 조직 목록 | | | 예정 |
@@ -120,12 +120,11 @@
 |---|---|---|---|
 | POST | `/api/auth/login` | `loginId: String,`<br>`password: String` | 필수: loginId, password. 아이디는 회원가입과 같게 앞뒤 공백 제거·소문자 변환 후 조회하고, 비밀번호는 필수값·문자열 타입만 확인한 뒤 원문을 `bcrypt.compare()`로 비교 (길이·형식 검사는 하지 않음). 로그인 필요 없음 |
 
-> 아이디·비밀번호 모두 **필수값과 문자열 타입만** 검사합니다. 형식이 틀린 아이디는 어차피 가입될 수 없으므로 조회에 실패해 401이 됩니다. 아이디 미존재와 비밀번호 불일치는 모두 `INVALID_LOGIN_ID_OR_PASSWORD`로 통일합니다 (어떤 아이디가 가입되어 있는지 드러내지 않음).
+> 아이디·비밀번호 모두 **필수값과 문자열 타입만** 검사합니다. 형식이 틀린 아이디는 어차피 가입될 수 없으므로 조회에 실패해 401이 됩니다. 아이디 미존재와 비밀번호 불일치는 모두 `INVALID_LOGIN_ID_OR_PASSWORD`로 통일합니다 (어떤 아이디가 가입되어 있는지 드러내지 않음). 없는 아이디여도 미리 만든 가짜 해시로 `bcrypt.compare()`를 수행해, 응답 시간 차이로도 드러나지 않게 합니다.
+> 응답 `data`는 AUTH-03 내 정보 조회와 같은 모양입니다. 토큰은 프론트가 읽을 수 없으므로 로그인한 사람이 누구인지는 body로 알려줍니다.
 > 성공하면 Access Token(JWT, 내용은 사용자 ID만, 30분)을 쿠키로 보냅니다. **응답 body에는 토큰을 담지 않습니다.**
 > `Set-Cookie: access_token=<JWT>; HttpOnly; SameSite=Lax; Path=/; Max-Age=1800` (배포 환경 HTTPS에서는 `Secure` 추가)
 > 이 API의 401은 공통 `UNAUTHORIZED`와 코드가 다르므로, 프론트의 공통 401 처리(로그인 화면으로 이동)에서 빠지고 칸 아래 문구로 보여줍니다.
-
-🟡 **결정 필요 (임시값으로 작성)** — B1: 성공 응답 `data`에 사용자 정보를 담을지 · B2: 없는 아이디일 때도 bcrypt 비교를 수행할지
 
 | Response status | data |
 |---|---|
@@ -139,8 +138,29 @@
 
 ---
 
+## AUTH-03. 내 정보 조회
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| GET | `/api/auth/me` | 없음 | `access_token` 쿠키로 지금 로그인한 사용자를 확인. 로그인 필요. 프론트는 앱 시작·새로고침 때 이 API로 로그인 상태를 판단 |
+
+> **인증 미들웨어를 처음 만드는 API입니다.** 미들웨어는 쿠키의 토큰 서명·만료만 검사하고(DB 조회 없음), 통과하면 요청에 사용자 ID를 붙입니다. 이후 로그인이 필요한 모든 API가 이 미들웨어를 재사용합니다.
+> 이 API는 그 사용자 ID로 `users`를 조회합니다. 토큰은 유효하지만 사용자가 없으면 401입니다.
+> 응답에 비밀번호·해시와 소속 조직은 담지 않습니다 (조직은 ORG-02 내 조직 목록).
+> 401은 네 경우(쿠키 없음, 서명 불일치, 만료, 사용자 없음) 모두 공통 `UNAUTHORIZED` 하나입니다. 프론트는 어느 경우든 로그인 화면으로 이동합니다.
+
+🟡 **결정 필요 (임시값으로 작성)** — C1: 401일 때 서버가 쿠키를 지울지
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"GET_ME_SUCCESS", "message":null, "data":{ "userId":1, "loginId":"kim123", "name":"김철수" } }` |
+| 401 | `{ "status":401, "code":"UNAUTHORIZED", "message":null, "data":null }` |
+| 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회 |

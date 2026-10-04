@@ -50,6 +50,7 @@
 
 - 입력 오류가 여러 개여도 **첫 번째 하나만** 응답합니다. 검사 순서는 명세의 body 순서이고, 필드 안에서는 위 표의 순서(REQUIRED → TYPE → LENGTH → FORMAT)입니다.
 - 화면이 칸별로 문구를 띄울 수 있게 코드에 필드 이름을 넣습니다.
+- 코드 하나의 뜻은 서비스 전체에서 하나입니다. 다른 API의 같은 이름 필드와 겹치면 대상을 붙입니다 (조직 `name` → `REQUIRED_ORG_NAME`, 사용자 `name` → `REQUIRED_NAME`). 프론트는 `code → 문구` 사전 하나로 문구를 고릅니다.
 
 ### 0-4. 공통 에러 코드
 
@@ -71,7 +72,7 @@
 | AUTH-03 | 내 정보 조회 | GET | `/api/auth/me` | ✅ 작성 |
 | AUTH-04 | 로그아웃 | POST | `/api/auth/logout` | ✅ 작성 |
 | ORG-01 | 조직 생성 | POST | `/api/orgs` | ✅ 작성 |
-| ORG-02 | 내 조직 목록 | | | 예정 |
+| ORG-02 | 내 조직 목록 | GET | `/api/orgs` | ✅ 작성 |
 | ORG-03 | 조직 조회 | | | 예정 |
 | JOIN-01 | 초대 코드 발급 | | | 예정 |
 | JOIN-01 | 초대 코드 조회 | | | 예정 |
@@ -188,8 +189,7 @@
 > 한 사람이 만들 수 있는 동아리 수 제한은 없고, 초대 코드는 만들지 않습니다(JOIN-01 발급 때 생성).
 > 이름 중복을 허용하므로 막아줄 UNIQUE가 없습니다. 버튼 두 번 클릭은 프론트가 요청 중 버튼을 잠가 막습니다.
 > 성공하면 프론트는 응답의 `orgId`로 그 동아리 홈으로 이동합니다.
-
-🟡 **결정 필요 (임시값으로 작성)** — ORG-01 ①: 사용자 이름과 겹치는 필드(`name`)의 에러 코드에 대상을 붙일지 (`REQUIRED_NAME` vs `REQUIRED_ORG_NAME`)
+> body 필드는 `name`이지만, 사용자 이름(AUTH-01)과 뜻이 다르므로 에러 코드에는 `ORG_`를 붙입니다.
 
 | Response status | data |
 |---|---|
@@ -202,8 +202,30 @@
 
 ---
 
+## ORG-02. 내 조직 목록
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| GET | `/api/orgs` | 없음 | 내가 속한(가입 신청 중 포함) 동아리 목록. 로그인 필요. 사용자는 토큰에서만 꺼냄 (요청으로 사용자 ID를 받지 않음) |
+
+> 내 멤버십이 **ACTIVE·PENDING**인 조직만 담습니다 (REJECTED 표시는 가입 거절 기능 때, 탈퇴·추방은 핵심 기능 단계).
+> `memberships`와 `organizations`를 JOIN해서 조회합니다. 정렬은 `requested_at` 오름차순 (먼저 들어간 동아리가 앞).
+> PENDING 조직도 같은 항목을 담지만 조직 데이터(공지·회원 등)는 담지 않습니다. PENDING이면 `myRole`은 `null`입니다 (DB 설계 D2).
+> 0개면 빈 배열입니다 (404 아님). 메인 화면과 햄버거바가 같은 API를 씁니다.
+
+🟡 **결정 필요 (임시값으로 작성)** — ORG-02 ①: 목록을 `data`에 배열로 바로 담을지, `{ orgs: [...] }`처럼 객체로 감쌀지
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"GET_MY_ORGS_SUCCESS", "message":null, "data":{ "orgs":[ { "orgId":3, "name":"코딩 동아리", "myRole":"OWNER", "myStatus":"ACTIVE" }, { "orgId":7, "name":"등산 모임", "myRole":null, "myStatus":"PENDING" } ] } }` |
+| 200 | `{ "status":200, "code":"GET_MY_ORGS_SUCCESS", "message":null, "data":{ "orgs":[] } }` (0개) |
+| 401 | `{ "status":401, "code":"UNAUTHORIZED", "message":null, "data":null }` |
+| 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록 |

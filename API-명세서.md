@@ -89,7 +89,7 @@
 | ORG-03 | 조직 조회 | GET | `/api/orgs/:orgId` | ✅ 작성 |
 | JOIN-01 | 초대 코드 발급 | POST | `/api/orgs/:orgId/invite-code` | ✅ 작성 |
 | JOIN-01 | 초대 코드 조회 | GET | `/api/orgs/:orgId/invite-code` | ✅ 작성 |
-| JOIN-02 | 가입 신청 | | | 예정 |
+| JOIN-02 | 가입 신청 | POST | `/api/memberships` | ✅ 작성 |
 | JOIN-03 | 가입 신청 목록 | | | 예정 |
 | JOIN-04 | 가입 승인 | | | 예정 |
 | MEMBER-01 | 회원 목록 | | | 예정 |
@@ -297,8 +297,35 @@
 
 ---
 
+## JOIN-02. 가입 신청
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| POST | `/api/memberships` | `inviteCode: String` | 필수: inviteCode. 앞뒤 공백 제거·대문자 변환 후 조회 (필수값·문자열 타입만 검사, 형식 검사 없음). 로그인 필요. 아직 그 동아리 회원이 아닌 사람 |
+
+> 신청자는 조직 ID를 모르고 코드만 알기 때문에, URL에 조직 ID가 없습니다. 그래서 조직 API 공통 에러(멤버십 미들웨어)를 거치지 않고, 코드로 조직을 찾습니다. 재발급으로 무효가 된 코드는 없는 코드(404)입니다.
+> 신청할 수 있는 경우: 멤버십 없음, REJECTED (핵심 단계의 탈퇴·추방 포함). PENDING이면 409, ACTIVE면 409.
+> 한 사람·한 동아리의 멤버십은 1행(UNIQUE)이므로, 기존 행이 있으면 **그 행을 재사용**합니다: `role = NULL, status = PENDING, requested_at = 지금, joined_at = NULL` (DB 설계 D2·D5).
+> 동시 요청 처리: ① INSERT를 먼저 시도 → ② 1062(이미 행 있음)면 `UPDATE ... WHERE user_id = ? AND org_id = ? AND status NOT IN ('PENDING','ACTIVE')` → ③ 바뀐 행이 0개면 현재 상태를 보고 409. 버튼을 두 번 눌러도 첫 요청만 201, 두 번째는 409입니다.
+> 새 행이든 재사용이든 클라이언트 입장에서는 ‘신청이 새로 생김’이므로 모두 201입니다.
+
+🟡 **결정 필요 (임시값으로 작성)** — JOIN-02 ①: URL을 `/api/memberships`로 할지 · JOIN-02 ②: 성공 응답 `data`에 무엇을 담을지
+
+| Response status | data |
+|---|---|
+| 201 | `{ "status":201, "code":"JOIN_REQUEST_SUCCESS", "message":null, "data":{ "orgId":7, "name":"등산 모임", "myRole":null, "myStatus":"PENDING" } }` |
+| 400 | `{ "status":400, "code":"REQUIRED_INVITE_CODE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_INVITE_CODE_TYPE", "message":null, "data":null }` |
+| 401 | `{ "status":401, "code":"UNAUTHORIZED", "message":null, "data":null }` |
+| 404 | `{ "status":404, "code":"INVITE_CODE_NOT_FOUND", "message":null, "data":null }` |
+| 409 | `{ "status":409, "code":"JOIN_ALREADY_REQUESTED", "message":null, "data":null }` (이미 대기중) |
+| 409 | `{ "status":409, "code":"ALREADY_ORG_MEMBER", "message":null, "data":null }` (이미 가입함) |
+| 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청 |

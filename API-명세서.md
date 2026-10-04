@@ -35,11 +35,13 @@
 | `message` | 항상 `null`. 사용자에게 보일 문구는 프론트가 `code`로 결정 |
 | `data` | 성공 시 결과 데이터. 결과가 없거나 실패면 `null` |
 
+- 본문이 없는 성공(로그아웃, 가입 승인, 공지 삭제)도 이 형식을 지키기 위해 **204를 쓰지 않고 200 + `data: null`**로 응답합니다.
+
 ### 0-3. 코드 이름 규칙
 
 | 상황 | 이름 | 예 |
 |---|---|---|
-| 성공 | `{기능}_SUCCESS` (조회는 `GET_{대상}_SUCCESS`) | `SIGNUP_SUCCESS`, `GET_ME_SUCCESS` |
+| 성공 | `{기능}_SUCCESS` (조회는 `GET_{대상}_SUCCESS`, 생성은 `CREATE_{대상}_SUCCESS`) | `SIGNUP_SUCCESS`, `GET_ME_SUCCESS`, `CREATE_ORG_SUCCESS` |
 | 값이 없음 (없음·`null`·공백뿐) | `REQUIRED_{필드}` | `REQUIRED_LOGIN_ID` |
 | 문자열이 아님 | `INVALID_{필드}_TYPE` | `INVALID_LOGIN_ID_TYPE` |
 | 길이 범위 밖 | `INVALID_{필드}_LENGTH` | `INVALID_LOGIN_ID_LENGTH` |
@@ -68,7 +70,7 @@
 | AUTH-02 | 로그인 | POST | `/api/auth/login` | ✅ 작성 |
 | AUTH-03 | 내 정보 조회 | GET | `/api/auth/me` | ✅ 작성 |
 | AUTH-04 | 로그아웃 | POST | `/api/auth/logout` | ✅ 작성 |
-| ORG-01 | 조직 생성 | | | 예정 |
+| ORG-01 | 조직 생성 | POST | `/api/orgs` | ✅ 작성 |
 | ORG-02 | 내 조직 목록 | | | 예정 |
 | ORG-03 | 조직 조회 | | | 예정 |
 | JOIN-01 | 초대 코드 발급 | | | 예정 |
@@ -169,11 +171,33 @@
 > 서버에 저장된 토큰이 없으므로 서버에서 지울 것은 없습니다. 한계: 이미 복사된 토큰은 30분 만료까지 유효합니다(차단 목록은 범위 밖).
 > 이미 로그아웃된 상태여도 결과가 같으므로 성공입니다(멱등성). 그래서 인증 미들웨어를 거치지 않고, 401이 없습니다.
 
-🟡 **결정 필요 (임시값으로 작성)** — AUTH-04 ①: 본문 없는 성공(204)을 응답 형식에 맞춰 200 + `data: null`로 바꿀지
-
 | Response status | data |
 |---|---|
 | 200 | `{ "status":200, "code":"LOGOUT_SUCCESS", "message":null, "data":null }` |
+| 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
+
+---
+
+## ORG-01. 조직 생성
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| POST | `/api/orgs` | `name: String` | 필수: name. 동아리 이름은 앞뒤 공백 제거 후 1~30자, 문자 제한 없음, 중복 허용. 로그인 필요. 만든 사람이 회장(OWNER)이 됨 |
+
+> 조직(`organizations` 1행)과 만든 사람의 멤버십(`memberships` 1행: OWNER, ACTIVE)을 **한 트랜잭션**으로 만듭니다. 하나라도 실패하면 둘 다 취소되어 아무것도 남지 않습니다(500).
+> 한 사람이 만들 수 있는 동아리 수 제한은 없고, 초대 코드는 만들지 않습니다(JOIN-01 발급 때 생성).
+> 이름 중복을 허용하므로 막아줄 UNIQUE가 없습니다. 버튼 두 번 클릭은 프론트가 요청 중 버튼을 잠가 막습니다.
+> 성공하면 프론트는 응답의 `orgId`로 그 동아리 홈으로 이동합니다.
+
+🟡 **결정 필요 (임시값으로 작성)** — ORG-01 ①: 사용자 이름과 겹치는 필드(`name`)의 에러 코드에 대상을 붙일지 (`REQUIRED_NAME` vs `REQUIRED_ORG_NAME`)
+
+| Response status | data |
+|---|---|
+| 201 | `{ "status":201, "code":"CREATE_ORG_SUCCESS", "message":null, "data":{ "orgId":3 } }` |
+| 400 | `{ "status":400, "code":"REQUIRED_ORG_NAME", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_ORG_NAME_TYPE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_ORG_NAME_LENGTH", "message":null, "data":null }` |
+| 401 | `{ "status":401, "code":"UNAUTHORIZED", "message":null, "data":null }` |
 | 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
 
 ---
@@ -182,4 +206,4 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성 |

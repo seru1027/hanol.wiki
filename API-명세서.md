@@ -36,6 +36,7 @@
 | `data` | 성공 시 결과 데이터. 결과가 없거나 실패면 `null` |
 
 - 본문이 없는 성공(로그아웃, 가입 승인, 공지 삭제)도 이 형식을 지키기 위해 **204를 쓰지 않고 200 + `data: null`**로 응답합니다.
+- 목록은 `data`에 배열을 바로 담지 않고 `{ 복수형 이름: [...] }`으로 감쌉니다 (예: `{ "orgs": [] }`). 페이지네이션 정보(`totalCount` 등)를 나중에 필드만 추가해 붙일 수 있게 하기 위해서입니다.
 
 ### 0-3. 코드 이름 규칙
 
@@ -59,7 +60,16 @@
 | 401 | `UNAUTHORIZED` | 로그인이 필요한 API에 쿠키가 없거나, 토큰이 위조·만료됐거나, 토큰의 사용자가 없음 |
 | 500 | `INTERNAL_SERVER_ERROR` | 서버·DB 오류 (예상하지 못한 모든 실패) |
 
-> 조직 API의 공통 에러(PENDING 403, 비회원 404 등)는 ORG-03을 작성할 때 추가합니다.
+**조직 API 공통 에러** — URL에 조직 ID가 있는 모든 API(`/api/orgs/:orgId/...`)가 아래 순서로 검사합니다.
+
+| 순서 | status | code | 언제 |
+|---|---|---|---|
+| ① 로그인 | 401 | `UNAUTHORIZED` | 위와 같음 |
+| ② 조직 ID 형식 | 400 | `INVALID_ORG_ID` | URL의 조직 ID가 1 이상의 정수가 아님 (`abc`, `0`, `-1`, `1.5`) |
+| ③ 멤버십 | 404 | `ORG_NOT_FOUND` | 없는 조직, 또는 내가 ACTIVE·PENDING이 아닌 조직 (멤버십 없음·REJECTED 등). 존재를 드러내지 않도록 같은 응답 |
+| ③ 멤버십 | 403 | `MEMBERSHIP_PENDING` | 가입 승인 대기 중 (PENDING). 프론트는 ‘승인 대기중’ 안내 |
+
+> 멤버십 미들웨어 규칙: **ACTIVE만 통과, PENDING은 403, 나머지는 모두 404.** 역할 검사(④, 회장·운영진 전용 403)는 JOIN-01에서 추가합니다.
 
 ---
 
@@ -73,7 +83,7 @@
 | AUTH-04 | 로그아웃 | POST | `/api/auth/logout` | ✅ 작성 |
 | ORG-01 | 조직 생성 | POST | `/api/orgs` | ✅ 작성 |
 | ORG-02 | 내 조직 목록 | GET | `/api/orgs` | ✅ 작성 |
-| ORG-03 | 조직 조회 | | | 예정 |
+| ORG-03 | 조직 조회 | GET | `/api/orgs/:orgId` | ✅ 작성 |
 | JOIN-01 | 초대 코드 발급 | | | 예정 |
 | JOIN-01 | 초대 코드 조회 | | | 예정 |
 | JOIN-02 | 가입 신청 | | | 예정 |
@@ -213,8 +223,6 @@
 > PENDING 조직도 같은 항목을 담지만 조직 데이터(공지·회원 등)는 담지 않습니다. PENDING이면 `myRole`은 `null`입니다 (DB 설계 D2).
 > 0개면 빈 배열입니다 (404 아님). 메인 화면과 햄버거바가 같은 API를 씁니다.
 
-🟡 **결정 필요 (임시값으로 작성)** — ORG-02 ①: 목록을 `data`에 배열로 바로 담을지, `{ orgs: [...] }`처럼 객체로 감쌀지
-
 | Response status | data |
 |---|---|
 | 200 | `{ "status":200, "code":"GET_MY_ORGS_SUCCESS", "message":null, "data":{ "orgs":[ { "orgId":3, "name":"코딩 동아리", "myRole":"OWNER", "myStatus":"ACTIVE" }, { "orgId":7, "name":"등산 모임", "myRole":null, "myStatus":"PENDING" } ] } }` |
@@ -224,8 +232,31 @@
 
 ---
 
+## ORG-03. 조직 조회
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| GET | `/api/orgs/:orgId` | 없음 | 동아리 하나의 기본 정보 (동아리 홈 진입). 로그인 필요, 그 동아리의 ACTIVE 회원만 |
+
+> **멤버십 미들웨어를 처음 만드는 API입니다.** 위의 조직 API 공통 에러 ①~③을 그대로 따릅니다. 미들웨어는 통과하면 요청에 내 멤버십(역할·상태)을 붙이고, 이후 모든 조직 API가 재사용합니다.
+> 응답의 `myRole`은 화면 표시용입니다(버튼 보이기·숨기기). 실제 권한 검사는 서버가 각 기능에서 합니다.
+> 동아리 홈의 공지·멤버·가입 관리 박스는 이 응답에 담지 않고, 기능별 API(NOTICE-01, MEMBER-01, JOIN-03)를 따로 호출합니다.
+
+🟡 **결정 필요 (임시값으로 작성)** — ORG-03 ①: REJECTED(거절된 신청자)를 비회원과 같은 404로 할지
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"GET_ORG_SUCCESS", "message":null, "data":{ "orgId":3, "name":"코딩 동아리", "myRole":"OWNER" } }` |
+| 400 | `{ "status":400, "code":"INVALID_ORG_ID", "message":null, "data":null }` |
+| 401 | `{ "status":401, "code":"UNAUTHORIZED", "message":null, "data":null }` |
+| 403 | `{ "status":403, "code":"MEMBERSHIP_PENDING", "message":null, "data":null }` |
+| 404 | `{ "status":404, "code":"ORG_NOT_FOUND", "message":null, "data":null }` |
+| 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러 |

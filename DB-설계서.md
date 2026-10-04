@@ -1,5 +1,8 @@
 # DB 설계서
 
+> ⚠️ **사전 초안 — 지금은 검토 대상이 아닙니다.**
+> 진행 순서를 **API 명세서 → ERD 설계서**로 바로잡았습니다. [[API 명세서|API-명세서]]를 먼저 완성한 뒤, 이 페이지를 API 기준의 **ERD 설계서**로 다시 정리합니다. 아래 결정(D1~D7)은 그때의 출발점으로 남겨둡니다.
+
 > **v0.1** · 2026-10-03 · MySQL 8 / InnoDB / utf8mb4
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 > 기준 문서: Figma `02 기능정의서` (MVP 17개, 기능 ID로 참조)

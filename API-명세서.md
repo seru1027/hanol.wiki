@@ -68,8 +68,11 @@
 | ② 조직 ID 형식 | 400 | `INVALID_ORG_ID` | URL의 조직 ID가 1 이상의 정수가 아님 (`abc`, `0`, `-1`, `1.5`) |
 | ③ 멤버십 | 404 | `ORG_NOT_FOUND` | 없는 조직, 또는 내가 ACTIVE·PENDING이 아닌 조직 (멤버십 없음·REJECTED 등). 존재를 드러내지 않도록 같은 응답 |
 | ③ 멤버십 | 403 | `MEMBERSHIP_PENDING` | 가입 승인 대기 중 (PENDING). 프론트는 ‘승인 대기중’ 안내 |
+| ④ 역할 | 403 | `INSUFFICIENT_ROLE` | 회장·운영진 전용 API에 일반 회원(MEMBER)이 요청 |
 
-> 멤버십 미들웨어 규칙: **ACTIVE만 통과, PENDING은 403, 나머지는 모두 404.** 역할 검사(④, 회장·운영진 전용 403)는 JOIN-01에서 추가합니다.
+> 멤버십 미들웨어 규칙: **ACTIVE만 통과, PENDING은 403, 나머지는 모두 404** (REJECTED, 핵심 단계의 탈퇴·추방 포함).
+> 역할 미들웨어 규칙: API마다 허용 역할 목록을 받아, 내 역할이 목록에 없으면 403. 각 API 설명에 ‘허용 역할’로 적습니다.
+> 대상(공지·멤버십 등)이 URL의 조직 것인지 확인하는 검사(⑤ 데이터 격리)는 미들웨어가 아니라 각 API의 SQL `WHERE ... AND org_id = ?`에서 합니다.
 
 ---
 
@@ -84,8 +87,8 @@
 | ORG-01 | 조직 생성 | POST | `/api/orgs` | ✅ 작성 |
 | ORG-02 | 내 조직 목록 | GET | `/api/orgs` | ✅ 작성 |
 | ORG-03 | 조직 조회 | GET | `/api/orgs/:orgId` | ✅ 작성 |
-| JOIN-01 | 초대 코드 발급 | | | 예정 |
-| JOIN-01 | 초대 코드 조회 | | | 예정 |
+| JOIN-01 | 초대 코드 발급 | POST | `/api/orgs/:orgId/invite-code` | ✅ 작성 |
+| JOIN-01 | 초대 코드 조회 | GET | `/api/orgs/:orgId/invite-code` | ✅ 작성 |
 | JOIN-02 | 가입 신청 | | | 예정 |
 | JOIN-03 | 가입 신청 목록 | | | 예정 |
 | JOIN-04 | 가입 승인 | | | 예정 |
@@ -242,8 +245,6 @@
 > 응답의 `myRole`은 화면 표시용입니다(버튼 보이기·숨기기). 실제 권한 검사는 서버가 각 기능에서 합니다.
 > 동아리 홈의 공지·멤버·가입 관리 박스는 이 응답에 담지 않고, 기능별 API(NOTICE-01, MEMBER-01, JOIN-03)를 따로 호출합니다.
 
-🟡 **결정 필요 (임시값으로 작성)** — ORG-03 ①: REJECTED(거절된 신청자)를 비회원과 같은 404로 할지
-
 | Response status | data |
 |---|---|
 | 200 | `{ "status":200, "code":"GET_ORG_SUCCESS", "message":null, "data":{ "orgId":3, "name":"코딩 동아리", "myRole":"OWNER" } }` |
@@ -255,8 +256,49 @@
 
 ---
 
+## JOIN-01. 초대 코드 발급 · 조회
+
+조직당 유효한 코드는 하나라서, 조직 아래의 단수 리소스 `/invite-code` 하나에 발급(POST)과 조회(GET)를 둡니다.
+
+### 발급 (재발급 포함)
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| POST | `/api/orgs/:orgId/invite-code` | 없음 | 새 초대 코드를 만들어 저장하고 돌려줌. 이미 있으면 덮어써서 이전 코드는 즉시 무효 (이미 들어온 신청은 유지). 허용 역할: OWNER, ADMIN |
+
+> **역할 미들웨어를 처음 만드는 API입니다** (공통 에러 ④).
+> 코드: 8자리, 영문 대문자+숫자에서 헷갈리는 문자(`0 O 1 I L`)를 뺀 31자 중에서 `crypto`로 뽑습니다 (`Math.random` 금지).
+> 코드는 서비스 전체에서 유일(UNIQUE)합니다. 다른 조직의 코드와 겹치면(1062) 새로 뽑아 다시 저장하고, 5번 연속 겹치면 500입니다. 경우의 수가 31⁸ ≈ 8,500억이라 실제로 겹칠 일은 거의 없습니다.
+> 저장은 `UPDATE organizations SET invite_code = ? WHERE id = ?`입니다. 매번 새 코드가 나오므로 같은 요청을 두 번 보내면 결과가 달라집니다(멱등이 아님) → PUT이 아니라 POST.
+
+| Response status | data |
+|---|---|
+| 201 | `{ "status":201, "code":"CREATE_INVITE_CODE_SUCCESS", "message":null, "data":{ "inviteCode":"K7MX4QPA" } }` |
+| 400 | `{ "status":400, "code":"INVALID_ORG_ID", "message":null, "data":null }` |
+| 401 | `{ "status":401, "code":"UNAUTHORIZED", "message":null, "data":null }` |
+| 403 | `{ "status":403, "code":"MEMBERSHIP_PENDING", "message":null, "data":null }` |
+| 403 | `{ "status":403, "code":"INSUFFICIENT_ROLE", "message":null, "data":null }` |
+| 404 | `{ "status":404, "code":"ORG_NOT_FOUND", "message":null, "data":null }` |
+| 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
+
+### 조회
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| GET | `/api/orgs/:orgId/invite-code` | 없음 | 현재 유효한 초대 코드. 허용 역할: OWNER, ADMIN (발급과 같음) |
+
+> 아직 발급하지 않았으면 `inviteCode`가 `null`입니다 (404 아님). 프론트는 가입 관리 박스에 ‘발급’ 버튼만 보여줍니다.
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"GET_INVITE_CODE_SUCCESS", "message":null, "data":{ "inviteCode":"K7MX4QPA" } }` |
+| 200 | `{ "status":200, "code":"GET_INVITE_CODE_SUCCESS", "message":null, "data":{ "inviteCode":null } }` (미발급) |
+| 400 · 401 · 403 · 404 · 500 | 발급과 같음 |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사 |

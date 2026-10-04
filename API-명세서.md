@@ -65,7 +65,7 @@
 | ID | 기능 | Method | URL | 상태 |
 |---|---|---|---|---|
 | AUTH-01 | 회원가입 | POST | `/api/auth/signup` | ✅ 작성 |
-| AUTH-02 | 로그인 | | | 예정 |
+| AUTH-02 | 로그인 | POST | `/api/auth/login` | ✅ 작성 |
 | AUTH-03 | 내 정보 조회 | | | 예정 |
 | AUTH-04 | 로그아웃 | | | 예정 |
 | ORG-01 | 조직 생성 | | | 예정 |
@@ -95,8 +95,6 @@
 > 아이디 중복은 미리 조회하지 않고 DB의 UNIQUE 제약 위반(1062)을 409로 바꿔 응답합니다. 같은 아이디로 동시에 가입해도 1건만 성공합니다.
 > 가입해도 자동 로그인하지 않습니다(쿠키를 주지 않음). 화면은 로그인 탭으로 바꾸고 응답의 `loginId`(소문자로 바뀐 값)를 아이디 칸에 채웁니다.
 
-> 🟡 **결정 필요 (임시값으로 작성)** — A1: 아이디·이름의 앞뒤 공백 제거 여부 · A2: 성공 응답 `data`에 무엇을 담을지
-
 | Response status | data |
 |---|---|
 | 201 | `{ "status":201, "code":"SIGNUP_SUCCESS", "message":null, "data":{ "userId":1, "loginId":"kim123", "name":"김철수" } }` |
@@ -116,8 +114,33 @@
 
 ---
 
+## AUTH-02. 로그인
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| POST | `/api/auth/login` | `loginId: String,`<br>`password: String` | 필수: loginId, password. 아이디는 회원가입과 같게 앞뒤 공백 제거·소문자 변환 후 조회하고, 비밀번호는 필수값·문자열 타입만 확인한 뒤 원문을 `bcrypt.compare()`로 비교 (길이·형식 검사는 하지 않음). 로그인 필요 없음 |
+
+> 아이디·비밀번호 모두 **필수값과 문자열 타입만** 검사합니다. 형식이 틀린 아이디는 어차피 가입될 수 없으므로 조회에 실패해 401이 됩니다. 아이디 미존재와 비밀번호 불일치는 모두 `INVALID_LOGIN_ID_OR_PASSWORD`로 통일합니다 (어떤 아이디가 가입되어 있는지 드러내지 않음).
+> 성공하면 Access Token(JWT, 내용은 사용자 ID만, 30분)을 쿠키로 보냅니다. **응답 body에는 토큰을 담지 않습니다.**
+> `Set-Cookie: access_token=<JWT>; HttpOnly; SameSite=Lax; Path=/; Max-Age=1800` (배포 환경 HTTPS에서는 `Secure` 추가)
+> 이 API의 401은 공통 `UNAUTHORIZED`와 코드가 다르므로, 프론트의 공통 401 처리(로그인 화면으로 이동)에서 빠지고 칸 아래 문구로 보여줍니다.
+
+🟡 **결정 필요 (임시값으로 작성)** — B1: 성공 응답 `data`에 사용자 정보를 담을지 · B2: 없는 아이디일 때도 bcrypt 비교를 수행할지
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"LOGIN_SUCCESS", "message":null, "data":{ "userId":1, "loginId":"kim123", "name":"김철수" } }` |
+| 400 | `{ "status":400, "code":"REQUIRED_LOGIN_ID", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_LOGIN_ID_TYPE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"REQUIRED_PASSWORD", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_PASSWORD_TYPE", "message":null, "data":null }` |
+| 401 | `{ "status":401, "code":"INVALID_LOGIN_ID_OR_PASSWORD", "message":null, "data":null }` |
+| 500 | `{ "status":500, "code":"INTERNAL_SERVER_ERROR", "message":null, "data":null }` |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인 |

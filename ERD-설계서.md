@@ -4,7 +4,7 @@
 > 기준 문서: [[API 명세서|API-명세서]] v0.1. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 
-> 🚧 **작성 중** — `users` 재정리 완료. `organizations`·`memberships`·`notices`는 아직 사전 초안(DB 설계서 v0.1) 내용입니다.
+> 🚧 **작성 중** — `users`·`organizations` 재정리 완료. `memberships`·`notices`는 아직 사전 초안(DB 설계서 v0.1) 내용입니다.
 
 ---
 
@@ -128,14 +128,50 @@ CREATE TABLE users (
 
 ## 2. organizations 테이블
 
-> ⏳ 재정리 전 — 사전 초안(DB 설계서 v0.1) 내용
+API 명세: ORG-01(조직 생성), ORG-02(내 조직 목록), ORG-03(조직 조회), JOIN-01(초대 코드 발급·조회), JOIN-02(가입 신청) 반영
 
-| 칼럼 | 타입 | 규칙 |
+```sql
+CREATE TABLE organizations (
+  id          INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(30)   NOT NULL,  -- 앞뒤 공백 제거 후 1~30자, 중복 허용
+  -- D1: 조직당 1개라 칼럼으로 둔다. 만료·횟수 제한(학습용 확장)이 생기면 별도 테이블로 분리
+  -- 8자리, 대문자+숫자에서 0 O 1 I L을 뺀 31자 중 crypto로 뽑는다. NULL = 아직 발급 안 함. 재발급 = 덮어쓰기
+  invite_code CHAR(8)       NULL,
+  created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  PRIMARY KEY (id),
+  -- 코드만으로 조직을 찾으므로(JOIN-02) 서비스 전체에서 유일. NULL끼리는 겹쳐도 된다(미발급 조직 여러 개)
+  -- JOIN-01 발급에서 1062가 나면 409가 아니라 새 코드를 뽑아 다시 저장 (5번 연속 실패 → 500)
+  CONSTRAINT uq_organizations_invite_code UNIQUE (invite_code)
+) ENGINE = InnoDB;
+```
+
+**제약 → 응답**
+
+- `invite_code`: `UNIQUE` → JOIN-02의 코드 조회가 **조직 하나**만 찾는 근거. 같은 코드가 두 조직에 있을 수 없으므로 404 `INVITE_CODE_NOT_FOUND`가 아니면 정확히 한 조직입니다.
+- `invite_code`: `UNIQUE` 위반(1062) → JOIN-01 발급에서는 **409가 아닙니다.** 사용자가 고른 값이 아니라 서버가 뽑은 값이 다른 조직 코드와 겹친 것이므로, 새로 뽑아 다시 저장합니다. 5번 연속 겹치면 500 `INTERNAL_SERVER_ERROR`.
+- `invite_code NULL` → JOIN-01 조회 200 `{ "inviteCode": null }` (미발급, 404 아님)의 근거.
+- `name VARCHAR(30)` → ORG-01 400 `INVALID_ORG_NAME_LENGTH`의 상한(30자)과 같은 값.
+- `name`에는 `UNIQUE`가 없음 → 이름 중복 허용(ORG-01). 그래서 ORG-01에는 409가 없고, 버튼 두 번 클릭은 프론트가 막습니다.
+
+**SQL 조건 → 응답**
+
+- ORG-01: 한 트랜잭션으로 `INSERT INTO organizations (name) VALUES (?)` → 새 `id`(insertId)로 `memberships`에 OWNER·ACTIVE 1행. 둘 중 하나라도 실패하면 둘 다 취소(500). 응답 `orgId` = 새 `id`.
+- JOIN-01 발급: `UPDATE organizations SET invite_code = ? WHERE id = ?` → 덮어쓰므로 이전 코드는 이 순간 무효. 이미 들어온 신청(`memberships` 행)은 코드와 연결되어 있지 않아 그대로 남습니다.
+- JOIN-01 조회: `SELECT invite_code FROM organizations WHERE id = ?`
+- JOIN-02: `SELECT id, name FROM organizations WHERE invite_code = ?` (입력은 앞뒤 공백 제거·대문자 변환) → 0행이면 404 `INVITE_CODE_NOT_FOUND`. 재발급으로 무효가 된 코드도 여기서 0행입니다. `uq_organizations_invite_code`가 인덱스 역할을 합니다.
+- ORG-02·ORG-03의 `name`은 `memberships`와 JOIN해서 읽습니다. 조직이 없거나 내가 회원이 아닐 때의 404 `ORG_NOT_FOUND`는 이 테이블이 아니라 `memberships`(멤버십 미들웨어)에서 나옵니다 → 3. memberships
+
+**응답 필드 ↔ 칼럼**
+
+| 응답 필드 | 칼럼 | API |
 |---|---|---|
-| id | INT UNSIGNED PK | 자동 증가 |
-| name | VARCHAR(30) | 1~30자, 중복 허용 |
-| invite_code | CHAR(8) NULL UNIQUE | 8자리 대문자+숫자. NULL = 미발급, 재발급 = 덮어쓰기 |
-| created_at | DATETIME | 생성 시각 |
+| `orgId` | `id` | ORG-01·02·03, JOIN-02 |
+| `name` | `name` | ORG-02·03, JOIN-02 |
+| `inviteCode` | `invite_code` | JOIN-01 |
+
+- `created_at`은 MVP 응답에 담지 않습니다.
+- 회장이 누구인지는 이 테이블에 없습니다(`owner_id` 칼럼 없음). 역할은 모두 `memberships.role`에 있습니다.
 
 ---
 
@@ -207,4 +243,4 @@ CREATE TABLE users (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답)으로 작성 시작. `users` 완료 |
+| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답)으로 작성 시작. `users`·`organizations` 완료 |

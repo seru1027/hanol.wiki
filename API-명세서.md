@@ -92,7 +92,7 @@
 | JOIN-02 | 가입 신청 | POST | `/api/join-requests` | ✅ 작성 |
 | JOIN-03 | 가입 신청 목록 | GET | `/api/orgs/:orgId/join-requests` | ✅ 작성 |
 | JOIN-04 | 가입 승인 | POST | `/api/orgs/:orgId/join-requests/:membershipId/approve` | ✅ 작성 |
-| MEMBER-01 | 회원 목록 | | | 예정 |
+| MEMBER-01 | 회원 목록 | GET | `/api/orgs/:orgId/members` | ✅ 작성 |
 | NOTICE-01 | 공지 목록 | | | 예정 |
 | NOTICE-02 | 공지 상세 | | | 예정 |
 | NOTICE-03 | 공지 작성 | | | 예정 |
@@ -354,9 +354,8 @@
 > 한 문장으로 데이터 격리(IDOR 방어)와 동시 승인을 함께 처리합니다:
 > `UPDATE memberships SET status = 'ACTIVE', role = 'MEMBER', joined_at = 지금 WHERE id = ? AND org_id = ? AND status = 'PENDING'`
 > 바뀐 행이 0개면 `WHERE id = ? AND org_id = ?`로 다시 조회해 → 없으면(없는 ID, 다른 조직의 ID) 404 `JOIN_REQUEST_NOT_FOUND`, 있으면(다른 운영진이 먼저 처리) 409 `JOIN_REQUEST_ALREADY_PROCESSED`.
+> 승인은 칸 하나를 고치는 수정(PATCH)이 아니라 PENDING → ACTIVE만 허용되는 업무 행동이라, 리소스 뒤에 동사를 붙인 행동 URL로 둡니다. 상태 값을 body로 받지 않으므로 다른 상태로 바꾸는 요청이 끼어들 여지가 없습니다. 핵심 단계의 거절은 `.../reject`입니다.
 > 운영진 지정은 핵심 기능의 역할 변경에서 합니다. 승인자는 MVP에서 기록하지 않습니다(감사 로그에서).
-
-🟡 **결정 필요 (임시값으로 작성)** — JOIN-04 ①: 승인을 행동 URL(`POST .../approve`)로 할지, 상태 수정(`PATCH .../:membershipId` + `{ status: "ACTIVE" }`)으로 할지
 
 | Response status | data |
 |---|---|
@@ -368,8 +367,36 @@
 
 ---
 
+## MEMBER-01. 회원 목록
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| GET | `/api/orgs/:orgId/members` | 없음 | 동아리의 회원(ACTIVE) 목록. 허용 역할: 모두 (OWNER, ADMIN, MEMBER). 단 **역할에 따라 응답 항목이 다름** |
+
+> 조직 API 공통 에러 ①~③을 따릅니다 (역할 검사 ④ 없음).
+> SQL: `WHERE m.org_id = ? AND m.status = 'ACTIVE'`. PENDING은 JOIN-03 신청 목록에서 봅니다.
+> 정렬: 역할 순(`ORDER BY m.role` → 회장·운영진·회원, DB 설계 D3), 같은 역할 안에서는 `joined_at` 오름차순(가입 순).
+> 같은 API에서 멤버십 미들웨어가 붙인 **내 역할**을 보고 항목을 고릅니다. 일반 회원 응답에서는 항목을 서버가 아예 빼고 보냅니다(프론트에서 숨기기 아님). 새 역할이 생겨도 기본은 일반 회원 항목(넣는 목록).
+>
+> | 내 역할 | 항목 |
+> |---|---|
+> | OWNER, ADMIN | `membershipId`, `loginId`, `name`, `role`, `joinedAt` |
+> | MEMBER | `name`, `role` |
+>
+> 목록에는 최소 1명(나)이 있습니다. ‘나’ 표시(`isMe`)는 화면정의서 결정대로 담지 않습니다.
+
+🟡 **결정 필요 (임시값으로 작성)** — MEMBER-01 ①: 가입일(`joinedAt`)을 누구에게 보여줄지
+
+| Response status | data |
+|---|---|
+| 200 (회장·운영진) | `{ "status":200, "code":"GET_MEMBERS_SUCCESS", "message":null, "data":{ "members":[ { "membershipId":1, "loginId":"kim123", "name":"김철수", "role":"OWNER", "joinedAt":"2026-10-01T03:00:00.000Z" }, { "membershipId":12, "loginId":"jung01", "name":"정신입", "role":"MEMBER", "joinedAt":"2026-10-05T10:00:00.000Z" } ] } }` |
+| 200 (일반 회원) | `{ "status":200, "code":"GET_MEMBERS_SUCCESS", "message":null, "data":{ "members":[ { "name":"김철수", "role":"OWNER" }, { "name":"정신입", "role":"MEMBER" } ] } }` |
+| 400 · 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`INVALID_ORG_ID`, `UNAUTHORIZED`, `MEMBERSHIP_PENDING`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록 |

@@ -1,6 +1,6 @@
 # API 명세서
 
-> **v0.1 작성 중** · 2026-10-05
+> **v0.1** · 2026-10-06 · MVP API 18개
 > 기준 문서: Figma `02 기능정의서` (MVP 17개). 이 명세서의 API ID는 기능정의서의 기능 ID와 같습니다.
 > 다음 단계: 이 명세서를 기반으로 [[DB 설계서|DB-설계서]]를 **ERD 설계서**로 다시 정리합니다.
 
@@ -95,9 +95,9 @@
 | MEMBER-01 | 회원 목록 | GET | `/api/orgs/:orgId/members` | ✅ 작성 |
 | NOTICE-01 | 공지 목록 | GET | `/api/orgs/:orgId/notices` | ✅ 작성 |
 | NOTICE-02 | 공지 상세 | GET | `/api/orgs/:orgId/notices/:noticeId` | ✅ 작성 |
-| NOTICE-03 | 공지 작성 | | | 예정 |
-| NOTICE-04 | 공지 수정 | | | 예정 |
-| NOTICE-05 | 공지 삭제 | | | 예정 |
+| NOTICE-03 | 공지 작성 | POST | `/api/orgs/:orgId/notices` | ✅ 작성 |
+| NOTICE-04 | 공지 수정 | PUT | `/api/orgs/:orgId/notices/:noticeId` | ✅ 작성 |
+| NOTICE-05 | 공지 삭제 | DELETE | `/api/orgs/:orgId/notices/:noticeId` | ✅ 작성 |
 
 ---
 
@@ -423,10 +423,79 @@
 
 | Response status | data |
 |---|---|
-| 200 | `{ "status":200, "code":"GET_NOTICE_SUCCESS", "message":null, "data":{ "noticeId":5, "title":"10월 정기 모임 안내", "body":"10월 12일 토요일 오후 2시\n동아리방에서 모입니다.", "authorName":"김철수", "createdAt":"2026-10-05T09:30:00.000Z", "updatedAt":null } }` |
+| 200 | `{ "status":200, "code":"GET_NOTICE_SUCCESS", "message":null, "data":{ "noticeId":5, "title":"10월 정기 모임 안내", "content":"10월 12일 토요일 오후 2시\n동아리방에서 모입니다.", "authorName":"김철수", "createdAt":"2026-10-05T09:30:00.000Z", "updatedAt":null } }` |
 | 400 | `{ "status":400, "code":"INVALID_NOTICE_ID", "message":null, "data":null }` (조직 ID 형식은 공통 `INVALID_ORG_ID`) |
 | 404 | `{ "status":404, "code":"NOTICE_NOT_FOUND", "message":null, "data":null }` |
 | 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`UNAUTHORIZED`, `MEMBERSHIP_PENDING`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
+
+---
+
+## NOTICE-03. 공지 작성
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| POST | `/api/orgs/:orgId/notices` | `title: String,`<br>`content: String` | 필수: title, content. 허용 역할: OWNER, ADMIN. 서버는 제목·본문만 골라 받음 |
+
+> 조직 API 공통 에러 ①~④를 따릅니다.
+> 새 공지의 조직은 서버가 **URL의 조직 ID**로, 작성자는 **토큰의 사용자 ID**로 넣습니다. 요청 body에 `orgId`·`authorId`가 와도 무시합니다(Mass Assignment 방어).
+> 제목: 앞뒤 공백 제거 후 1~100자, 문자 제한 없음. 본문: 앞뒤 공백 제거 후 1~5,000자, 일반 텍스트. 줄바꿈 등 가운데 공백은 그대로 둡니다.
+> 본문은 입력한 글자 그대로 저장합니다(`<script>` 같은 글자도 지우지 않음). 안전하게 출력하는 것은 화면의 일입니다(NOTICE-02).
+> 버튼 두 번 클릭은 프론트가 요청 중 버튼을 잠가 막습니다(막아줄 UNIQUE 없음, ORG-01과 같음).
+
+🟡 **결정 필요 (임시값으로 작성)** — NOTICE ①: 본문도 앞뒤 공백을 제거할지 · NOTICE ②: 본문 필드 이름을 `body` 대신 `content`로 할지
+
+| Response status | data |
+|---|---|
+| 201 | `{ "status":201, "code":"CREATE_NOTICE_SUCCESS", "message":null, "data":{ "noticeId":6 } }` |
+| 400 | `{ "status":400, "code":"REQUIRED_TITLE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_TITLE_TYPE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_TITLE_LENGTH", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"REQUIRED_CONTENT", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_CONTENT_TYPE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_CONTENT_LENGTH", "message":null, "data":null }` |
+| 400 · 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`INVALID_ORG_ID`, `UNAUTHORIZED`, `MEMBERSHIP_PENDING`·`INSUFFICIENT_ROLE`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
+
+## NOTICE-04. 공지 수정
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| PUT | `/api/orgs/:orgId/notices/:noticeId` | `title: String,`<br>`content: String` | 제목·본문을 새 값으로 교체. 둘 다 필수(규칙은 NOTICE-03과 같음). 허용 역할: OWNER, ADMIN (작성자 본인 제한 없음) |
+
+> 조직 API 공통 에러 ①~④ 다음에 공지 ID 형식(400 `INVALID_NOTICE_ID`), 그다음 입력값을 검사합니다.
+> 수정할 수 있는 값(제목·본문)을 **둘 다 보내서 통째로 교체**하므로 PATCH가 아니라 PUT입니다. 조직·작성자·작성 시각은 바꿀 수 없습니다.
+> `UPDATE notices SET title = ?, content = ?, updated_at = 지금 WHERE id = ? AND org_id = ?` → 해당 행이 없으면(없는 공지, 다른 조직의 공지) 404 `NOTICE_NOT_FOUND`. **A 회원이 B 공지 수정 시도 → 여기서 차단 — MVP 완료 기준.**
+> 동시 수정은 나중에 저장한 쪽이 덮어씁니다(충돌 감지 없음).
+> 성공하면 수정된 공지를 NOTICE-02와 같은 모양으로 돌려줘, 상세 화면이 다시 조회하지 않고 바로 갱신합니다.
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"UPDATE_NOTICE_SUCCESS", "message":null, "data":{ "noticeId":5, "title":"10월 정기 모임 안내 (장소 변경)", "content":"10월 12일 토요일 오후 2시\n학생회관 301호에서 모입니다.", "authorName":"김철수", "createdAt":"2026-10-05T09:30:00.000Z", "updatedAt":"2026-10-06T02:10:00.000Z" } }` |
+| 400 | `{ "status":400, "code":"INVALID_NOTICE_ID", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"REQUIRED_TITLE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_TITLE_TYPE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_TITLE_LENGTH", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"REQUIRED_CONTENT", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_CONTENT_TYPE", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_CONTENT_LENGTH", "message":null, "data":null }` |
+| 404 | `{ "status":404, "code":"NOTICE_NOT_FOUND", "message":null, "data":null }` |
+| 400 · 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`INVALID_ORG_ID`, `UNAUTHORIZED`, `MEMBERSHIP_PENDING`·`INSUFFICIENT_ROLE`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
+
+## NOTICE-05. 공지 삭제
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| DELETE | `/api/orgs/:orgId/notices/:noticeId` | 없음 | 공지를 완전 삭제(행을 DB에서 지움). 허용 역할: OWNER, ADMIN (작성자 본인 제한 없음) |
+
+> 조직 API 공통 에러 ①~④ 다음에 공지 ID 형식(400 `INVALID_NOTICE_ID`)을 검사합니다.
+> `DELETE FROM notices WHERE id = ? AND org_id = ?` → 지운 행이 0개면(없는 공지, 다른 조직의 공지, 다른 운영진이 먼저 삭제) 404 `NOTICE_NOT_FOUND`. **A 회원이 B 공지 삭제 시도 → 여기서 차단 — MVP 완료 기준.**
+> 프론트는 확인창을 띄운 뒤 요청합니다. Soft Delete는 학습용 확장(조직 삭제)에서, 누가 지웠는지는 감사 로그(추가 기능)에서 다룹니다.
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"DELETE_NOTICE_SUCCESS", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_NOTICE_ID", "message":null, "data":null }` |
+| 404 | `{ "status":404, "code":"NOTICE_NOT_FOUND", "message":null, "data":null }` |
+| 400 · 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`INVALID_ORG_ID`, `UNAUTHORIZED`, `MEMBERSHIP_PENDING`·`INSUFFICIENT_ROLE`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
 
 ---
 
@@ -434,4 +503,4 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 |

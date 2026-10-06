@@ -4,7 +4,7 @@
 > 기준 문서: [[API 명세서|API-명세서]] v0.1. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 
-> 🚧 **작성 중** — `users`·`organizations` 재정리 완료. `memberships`·`notices`는 아직 사전 초안(DB 설계서 v0.1) 내용입니다.
+> 🚧 **작성 중** — `users`·`organizations`·`memberships` 재정리 완료(🟡 1건 결정 대기). `notices`는 아직 사전 초안(DB 설계서 v0.1) 내용입니다.
 
 ---
 
@@ -177,20 +177,84 @@ CREATE TABLE organizations (
 
 ## 3. memberships 테이블
 
-> ⏳ 재정리 전 — 사전 초안(DB 설계서 v0.1) 내용
+API 명세: ORG-01(조직 생성), ORG-02(내 조직 목록), JOIN-02(가입 신청), JOIN-03(가입 신청 목록), JOIN-04(가입 승인), MEMBER-01(회원 목록), **조직 API 공통 에러 ③ 멤버십·④ 역할**(ORG-03, JOIN-01, JOIN-03·04, MEMBER-01, NOTICE-01~05) 반영
 
-| 칼럼 | 타입 | 규칙 |
+```sql
+CREATE TABLE memberships (
+  id           INT UNSIGNED  NOT NULL AUTO_INCREMENT,  -- API의 membershipId (JOIN-03 목록 → JOIN-04 승인 URL)
+  user_id      INT UNSIGNED  NOT NULL,
+  org_id       INT UNSIGNED  NOT NULL,
+  -- D2: PENDING·REJECTED는 역할 없음(NULL). 승인(JOIN-04) 때 MEMBER, 조직 생성(ORG-01) 때 OWNER
+  --     재신청(JOIN-02)하면 다시 NULL로 → 이전 역할이 남아 승인 즉시 운영진이 되는 일을 막는다
+  -- D3: 선언 순서 = 정렬 순서. ORDER BY role 하면 OWNER → ADMIN → MEMBER (MEMBER-01). 순서를 바꾸지 말 것
+  role         ENUM('OWNER', 'ADMIN', 'MEMBER')        NULL,
+  -- D4: 탈퇴·추방은 행을 지우지 않고 상태값으로 남긴다. 핵심 기능 단계에서 'LEFT', 'REMOVED' 추가 예정
+  -- 멤버십 미들웨어: ACTIVE만 통과, PENDING → 403 MEMBERSHIP_PENDING, 나머지·행 없음 → 404 ORG_NOT_FOUND
+  status       ENUM('PENDING', 'ACTIVE', 'REJECTED')   NOT NULL,
+  -- D5: 행을 재사용하므로 시각 두 개를 따로 둔다
+  requested_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- 신청 시각. 재신청 때 갱신. 신청 목록(JOIN-03)·내 조직 목록(ORG-02) 정렬
+  joined_at    DATETIME      NULL DEFAULT NULL,                   -- ACTIVE가 된 시각. 재신청 때 NULL로. 회원 목록 정렬·가입일(MEMBER-01)
+
+  PRIMARY KEY (id),
+  -- 한 사람·한 조직은 1행 (재신청 시 재사용). JOIN-02 INSERT의 1062 → 기존 행 UPDATE 또는 409
+  -- 왼쪽 칼럼(user_id)만으로도 쓰이므로 내 조직 목록(ORG-02: WHERE user_id = ?)의 인덱스를 겸한다
+  CONSTRAINT uq_memberships_user_org UNIQUE (user_id, org_id),
+  -- 신청 목록(JOIN-03)·회원 목록(MEMBER-01): WHERE org_id = ? AND status = ?
+  KEY idx_memberships_org_status (org_id, status),
+
+  CONSTRAINT fk_memberships_user FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT fk_memberships_org  FOREIGN KEY (org_id)  REFERENCES organizations (id),
+
+  -- 🟡 결정 필요 (임시값): 상태와 역할·가입 시각의 짝을 DB가 강제한다 (D2·D5). 어기면 3819 에러 → 500
+  --   ACTIVE면 역할·가입 시각이 반드시 있음 / PENDING이면 둘 다 NULL / 그 밖의 상태는 제한하지 않음
+  CONSTRAINT chk_memberships_status_role CHECK (
+    (status = 'ACTIVE'  AND role IS NOT NULL AND joined_at IS NOT NULL) OR
+    (status = 'PENDING' AND role IS NULL     AND joined_at IS NULL) OR
+    status NOT IN ('ACTIVE', 'PENDING')
+  )
+) ENGINE = InnoDB;
+```
+
+**제약 → 응답**
+
+- `(user_id, org_id)`: `UNIQUE` → JOIN-02 409 `JOIN_ALREADY_REQUESTED`·`ALREADY_ORG_MEMBER`의 출발점. 새 신청의 INSERT가 1062로 실패하면 기존 행이 있다는 뜻이고, 아래 조건부 UPDATE로 넘어갑니다.
+- `(user_id, org_id)`: `UNIQUE` → 멤버십 미들웨어의 조회가 **최대 1행**인 근거. 내 상태가 둘로 갈릴 일이 없습니다.
+- `status ENUM ... NOT NULL` → 조직 API 공통 에러 ③: `ACTIVE`만 통과, `PENDING` → 403 `MEMBERSHIP_PENDING`, `REJECTED`·행 없음 → 404 `ORG_NOT_FOUND`. ENUM이라 이 세 값 말고는 저장될 수 없습니다.
+- `role ENUM ... NULL` → 조직 API 공통 에러 ④ 403 `INSUFFICIENT_ROLE`: API의 허용 역할 목록에 내 `role`이 없으면 403. ③을 통과한 ACTIVE만 ④에 오므로 `role`은 항상 값이 있습니다.
+- `id` (기본 키) → JOIN-03 응답 `membershipId`, JOIN-04 URL의 `:membershipId`.
+- 외래 키 `user_id`·`org_id` → 없는 사용자·조직의 멤버십이 생기지 않습니다. MVP에는 사용자·조직 삭제가 없어 `ON DELETE`는 기본값(참조 중이면 삭제 거부)입니다.
+- 🟡 **결정 필요 (임시값)** `CHECK chk_memberships_status_role` → API 응답은 없습니다. 승인 SQL에서 `role`을 빠뜨리는 것 같은 서버 버그를 3819 에러(→ 500)로 바로 드러냅니다.
+
+**SQL 조건 → 응답**
+
+- **멤버십 미들웨어** (조직 API 공통 ③): `SELECT id, role, status FROM memberships WHERE user_id = ? AND org_id = ?` → 0행 또는 `REJECTED`면 404 `ORG_NOT_FOUND`, `PENDING`이면 403 `MEMBERSHIP_PENDING`, `ACTIVE`면 통과(요청에 역할·상태를 붙임). 없는 조직과 내가 회원이 아닌 조직이 같은 404가 되는 것도 이 한 문장 덕분입니다.
+- **JOIN-02 가입 신청** (409 ②):
+  1. `INSERT INTO memberships (user_id, org_id, status) VALUES (?, ?, 'PENDING')` → 성공하면 201
+  2. 1062면 `UPDATE memberships SET role = NULL, status = 'PENDING', requested_at = 지금, joined_at = NULL WHERE user_id = ? AND org_id = ? AND status NOT IN ('PENDING', 'ACTIVE')` → 바뀐 행 1개면 201 (REJECTED 행 재사용)
+  3. 바뀐 행 0개면 `SELECT status ...`로 현재 상태를 보고 `PENDING` → 409 `JOIN_ALREADY_REQUESTED`, `ACTIVE` → 409 `ALREADY_ORG_MEMBER`
+- **JOIN-04 가입 승인** (409 ③): `UPDATE memberships SET status = 'ACTIVE', role = 'MEMBER', joined_at = 지금 WHERE id = ? AND org_id = ? AND status = 'PENDING'` → 바뀐 행 0개면 `WHERE id = ? AND org_id = ?`로 다시 조회해 없으면 404 `JOIN_REQUEST_NOT_FOUND`(없는 ID, 다른 조직의 ID), 있으면 409 `JOIN_REQUEST_ALREADY_PROCESSED`(다른 운영진이 먼저 승인).
+- **JOIN-03 신청 목록**: `WHERE m.org_id = ? AND m.status = 'PENDING' ORDER BY m.requested_at` (`users`와 JOIN해 `loginId`·`name`). `idx_memberships_org_status` 사용.
+- **MEMBER-01 회원 목록**: `WHERE m.org_id = ? AND m.status = 'ACTIVE' ORDER BY m.role, m.joined_at` (D3). `idx_memberships_org_status` 사용.
+- **ORG-02 내 조직 목록**: `WHERE m.user_id = ? AND m.status IN ('ACTIVE', 'PENDING') ORDER BY m.requested_at` (`organizations`와 JOIN해 `name`). `uq_memberships_user_org`의 왼쪽 칼럼(`user_id`)으로 찾습니다.
+
+**API별로 바뀌는 값**
+
+| API | role | status | requested_at | joined_at |
+|---|---|---|---|---|
+| ORG-01 조직 생성 (새 행) | OWNER | ACTIVE | 지금 | 지금 |
+| JOIN-02 가입 신청 (새 행) | NULL | PENDING | 지금 | NULL |
+| JOIN-02 재신청 (REJECTED 행 재사용) | NULL로 | PENDING으로 | 지금으로 | NULL로 |
+| JOIN-04 가입 승인 | MEMBER로 | ACTIVE로 | 그대로 | 지금으로 |
+
+**응답 필드 ↔ 칼럼**
+
+| 응답 필드 | 칼럼 | API |
 |---|---|---|
-| id | INT UNSIGNED PK | 가입 승인 URL에 사용 |
-| user_id | FK → users | |
-| org_id | FK → organizations | |
-| role | ENUM NULL | OWNER·ADMIN·MEMBER. PENDING·REJECTED는 NULL |
-| status | ENUM | PENDING·ACTIVE·REJECTED |
-| requested_at | DATETIME | 신청 시각, 재신청 때 갱신 |
-| joined_at | DATETIME NULL | ACTIVE가 된 시각, 재신청 때 NULL |
-
-- `UNIQUE(user_id, org_id)`: 한 사람·한 조직은 1행. 재신청 시 행을 재사용
-- `INDEX(org_id, status)`: 신청 목록·회원 목록 조회용
+| `membershipId` | `id` | JOIN-03, MEMBER-01(회장·운영진) |
+| `myRole` / `role` | `role` | ORG-02·03, JOIN-02 / MEMBER-01 |
+| `myStatus` | `status` | ORG-02, JOIN-02 |
+| `requestedAt` | `requested_at` | JOIN-03 |
+| `joinedAt` | `joined_at` | MEMBER-01(회장·운영진) |
 
 ---
 
@@ -243,4 +307,4 @@ CREATE TABLE organizations (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답)으로 작성 시작. `users`·`organizations` 완료 |
+| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답)으로 작성 시작. `users`·`organizations`·`memberships` 완료 |

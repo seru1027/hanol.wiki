@@ -89,9 +89,9 @@
 | ORG-03 | 조직 조회 | GET | `/api/orgs/:orgId` | ✅ 작성 |
 | JOIN-01 | 초대 코드 발급 | POST | `/api/orgs/:orgId/invite-code` | ✅ 작성 |
 | JOIN-01 | 초대 코드 조회 | GET | `/api/orgs/:orgId/invite-code` | ✅ 작성 |
-| JOIN-02 | 가입 신청 | POST | `/api/memberships` | ✅ 작성 |
+| JOIN-02 | 가입 신청 | POST | `/api/join-requests` | ✅ 작성 |
 | JOIN-03 | 가입 신청 목록 | GET | `/api/orgs/:orgId/join-requests` | ✅ 작성 |
-| JOIN-04 | 가입 승인 | | | 예정 |
+| JOIN-04 | 가입 승인 | POST | `/api/orgs/:orgId/join-requests/:membershipId/approve` | ✅ 작성 |
 | MEMBER-01 | 회원 목록 | | | 예정 |
 | NOTICE-01 | 공지 목록 | | | 예정 |
 | NOTICE-02 | 공지 상세 | | | 예정 |
@@ -301,8 +301,9 @@
 
 | Request method | url | body | 설명 |
 |---|---|---|---|
-| POST | `/api/memberships` | `inviteCode: String` | 필수: inviteCode. 앞뒤 공백 제거·대문자 변환 후 조회 (필수값·문자열 타입만 검사, 형식 검사 없음). 로그인 필요. 아직 그 동아리 회원이 아닌 사람 |
+| POST | `/api/join-requests` | `inviteCode: String` | 필수: inviteCode. 앞뒤 공백 제거·대문자 변환 후 조회 (필수값·문자열 타입만 검사, 형식 검사 없음). 로그인 필요. 아직 그 동아리 회원이 아닌 사람 |
 
+> 가입 신청 생성(JOIN-02) → 신청 목록(JOIN-03) → 신청 승인(JOIN-04)이 모두 `join-requests` 한 이름으로 이어집니다. DB에서는 `memberships`의 PENDING 행이지만, URL은 테이블 이름이 아니라 API를 쓰는 사람이 보는 개념을 따릅니다.
 > 신청자는 조직 ID를 모르고 코드만 알기 때문에, URL에 조직 ID가 없습니다. 그래서 조직 API 공통 에러(멤버십 미들웨어)를 거치지 않고, 코드로 조직을 찾습니다. 재발급으로 무효가 된 코드는 없는 코드(404)입니다.
 > 신청할 수 있는 경우: 멤버십 없음, REJECTED (핵심 단계의 탈퇴·추방 포함). PENDING이면 409, ACTIVE면 409.
 > 한 사람·한 동아리의 멤버십은 1행(UNIQUE)이므로, 기존 행이 있으면 **그 행을 재사용**합니다: `role = NULL, status = PENDING, requested_at = 지금, joined_at = NULL` (DB 설계 D2·D5).
@@ -330,11 +331,10 @@
 | GET | `/api/orgs/:orgId/join-requests` | 없음 | 이 동아리에 들어온 대기 중(PENDING) 가입 신청 목록. 허용 역할: OWNER, ADMIN |
 
 > 조직 API 공통 에러 ①~④를 따릅니다.
+> 신청(PENDING)과 회원(ACTIVE)은 같은 `memberships` 테이블이지만 보는 사람·권한·항목·정렬이 달라서, `?status=` 필터 대신 기능마다 URL을 따로 둡니다 (회원 목록은 MEMBER-01 `/members`).
 > SQL에 조직 ID 조건을 반드시 겁니다: `WHERE m.org_id = ? AND m.status = 'PENDING'` → 다른 조직의 신청은 섞이지 않습니다. REJECTED·ACTIVE는 담지 않습니다.
 > 정렬은 `requested_at` 오름차순(오래된 신청 먼저). 0건이면 빈 목록입니다.
 > 가입 관리 박스의 대기 건수는 이 목록의 개수를 씁니다(건수 전용 API 없음). 각 항목의 `membershipId`는 JOIN-04 승인에 씁니다.
-
-🟡 **결정 필요 (임시값으로 작성)** — JOIN-03 ①: 조직 안에서 신청을 다루는 URL 이름 (`/join-requests` vs `/memberships?status=PENDING`)
 
 | Response status | data |
 |---|---|
@@ -344,8 +344,32 @@
 
 ---
 
+## JOIN-04. 가입 승인
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| POST | `/api/orgs/:orgId/join-requests/:membershipId/approve` | 없음 | 대기 중인 가입 신청 하나를 승인해 회원(ACTIVE, MEMBER)으로 만듦. 허용 역할: OWNER, ADMIN. 한 번에 한 명씩 (일괄 승인 없음) |
+
+> 조직 API 공통 에러 ①~④ 다음에, URL의 멤버십 ID를 검사합니다: 1 이상의 정수가 아니면 400 `INVALID_MEMBERSHIP_ID`.
+> 한 문장으로 데이터 격리(IDOR 방어)와 동시 승인을 함께 처리합니다:
+> `UPDATE memberships SET status = 'ACTIVE', role = 'MEMBER', joined_at = 지금 WHERE id = ? AND org_id = ? AND status = 'PENDING'`
+> 바뀐 행이 0개면 `WHERE id = ? AND org_id = ?`로 다시 조회해 → 없으면(없는 ID, 다른 조직의 ID) 404 `JOIN_REQUEST_NOT_FOUND`, 있으면(다른 운영진이 먼저 처리) 409 `JOIN_REQUEST_ALREADY_PROCESSED`.
+> 운영진 지정은 핵심 기능의 역할 변경에서 합니다. 승인자는 MVP에서 기록하지 않습니다(감사 로그에서).
+
+🟡 **결정 필요 (임시값으로 작성)** — JOIN-04 ①: 승인을 행동 URL(`POST .../approve`)로 할지, 상태 수정(`PATCH .../:membershipId` + `{ status: "ACTIVE" }`)으로 할지
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"APPROVE_JOIN_REQUEST_SUCCESS", "message":null, "data":null }` |
+| 400 | `{ "status":400, "code":"INVALID_MEMBERSHIP_ID", "message":null, "data":null }` (조직 ID 형식은 공통 `INVALID_ORG_ID`) |
+| 404 | `{ "status":404, "code":"JOIN_REQUEST_NOT_FOUND", "message":null, "data":null }` |
+| 409 | `{ "status":409, "code":"JOIN_REQUEST_ALREADY_PROCESSED", "message":null, "data":null }` |
+| 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`UNAUTHORIZED`, `MEMBERSHIP_PENDING`·`INSUFFICIENT_ROLE`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인 |

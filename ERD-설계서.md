@@ -4,7 +4,7 @@
 > 기준 문서: [[API 명세서|API-명세서]] v0.1. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 
-> 🚧 **작성 중** — `users`·`organizations`·`memberships` 재정리 완료(🟡 1건 결정 대기). `notices`는 아직 사전 초안(DB 설계서 v0.1) 내용입니다.
+> 🚧 **작성 중** — 테이블 4개 재정리 완료(🟡 1건 결정 대기). ERD·공통 규칙 마무리와 SQL 실행 확인이 남았습니다.
 
 ---
 
@@ -71,7 +71,7 @@ erDiagram
         INT org_id FK
         INT author_id FK
         VARCHAR title
-        TEXT body
+        TEXT content
         DATETIME created_at
         DATETIME updated_at "NULL = 수정 안 됨"
     }
@@ -205,7 +205,8 @@ CREATE TABLE memberships (
   CONSTRAINT fk_memberships_user FOREIGN KEY (user_id) REFERENCES users (id),
   CONSTRAINT fk_memberships_org  FOREIGN KEY (org_id)  REFERENCES organizations (id),
 
-  -- 🟡 결정 필요 (임시값): 상태와 역할·가입 시각의 짝을 DB가 강제한다 (D2·D5). 어기면 3819 에러 → 500
+  -- D8: 상태와 역할·가입 시각의 짝을 DB가 강제한다 (D2·D5). 어기면 3819 에러 → 500 (서버 버그)
+  --     핵심 단계에서 LEFT·REMOVED를 추가할 때 이 식도 함께 고친다
   --   ACTIVE면 역할·가입 시각이 반드시 있음 / PENDING이면 둘 다 NULL / 그 밖의 상태는 제한하지 않음
   CONSTRAINT chk_memberships_status_role CHECK (
     (status = 'ACTIVE'  AND role IS NOT NULL AND joined_at IS NOT NULL) OR
@@ -223,7 +224,7 @@ CREATE TABLE memberships (
 - `role ENUM ... NULL` → 조직 API 공통 에러 ④ 403 `INSUFFICIENT_ROLE`: API의 허용 역할 목록에 내 `role`이 없으면 403. ③을 통과한 ACTIVE만 ④에 오므로 `role`은 항상 값이 있습니다.
 - `id` (기본 키) → JOIN-03 응답 `membershipId`, JOIN-04 URL의 `:membershipId`.
 - 외래 키 `user_id`·`org_id` → 없는 사용자·조직의 멤버십이 생기지 않습니다. MVP에는 사용자·조직 삭제가 없어 `ON DELETE`는 기본값(참조 중이면 삭제 거부)입니다.
-- 🟡 **결정 필요 (임시값)** `CHECK chk_memberships_status_role` → API 응답은 없습니다. 승인 SQL에서 `role`을 빠뜨리는 것 같은 서버 버그를 3819 에러(→ 500)로 바로 드러냅니다.
+- `CHECK chk_memberships_status_role` (D8) → API 응답은 없습니다. 승인 SQL에서 `role`을 빠뜨리는 것 같은 서버 버그를 3819 에러(→ 500)로 바로 드러냅니다.
 
 **SQL 조건 → 응답**
 
@@ -260,19 +261,58 @@ CREATE TABLE memberships (
 
 ## 4. notices 테이블
 
-> ⏳ 재정리 전 — 사전 초안(DB 설계서 v0.1) 내용. `body`는 `content`로 바뀔 예정 (API 명세서 NOTICE ②)
+API 명세: NOTICE-01(공지 목록), NOTICE-02(공지 상세), NOTICE-03(공지 작성), NOTICE-04(공지 수정), NOTICE-05(공지 삭제) 반영
 
-| 칼럼 | 타입 | 규칙 |
+```sql
+CREATE TABLE notices (
+  id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  org_id     INT UNSIGNED  NOT NULL,  -- 서버가 URL의 조직 ID로 넣는다. 모든 조회·수정·삭제의 조건 (IDOR 방어)
+  author_id  INT UNSIGNED  NOT NULL,  -- 서버가 토큰의 사용자 ID로 넣는다. 응답 authorName은 users와 JOIN
+  title      VARCHAR(100)  NOT NULL,  -- 앞뒤 공백 제거 후 1~100자
+  -- API 명세서 NOTICE ②: body → content (HTTP 요청 본문 req.body와 헷갈리지 않게)
+  content    TEXT          NOT NULL,  -- 앞뒤 공백 제거 후 1~5,000자 일반 텍스트, 그 밖에는 입력 그대로 저장 (TEXT 최대 65,535바이트)
+  created_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME      NULL DEFAULT NULL,  -- 수정된 적 없으면 NULL (응답 updatedAt: null). NOTICE-04에서 기록
+
+  PRIMARY KEY (id),
+  -- 공지 목록(NOTICE-01): WHERE org_id = ? ORDER BY created_at DESC, id DESC
+  -- InnoDB 보조 인덱스는 끝에 기본 키(id)를 품고 있어 (org_id, created_at, id) 순서로 정렬되어 있다
+  KEY idx_notices_org_created (org_id, created_at),
+
+  CONSTRAINT fk_notices_org    FOREIGN KEY (org_id)    REFERENCES organizations (id),
+  CONSTRAINT fk_notices_author FOREIGN KEY (author_id) REFERENCES users (id)
+) ENGINE = InnoDB;
+```
+
+**제약 → 응답**
+
+- `title VARCHAR(100)` → NOTICE-03·04 400 `INVALID_TITLE_LENGTH`의 상한(100자)과 같은 값.
+- `content TEXT` → NOTICE-03·04 400 `INVALID_CONTENT_LENGTH`(5,000자)는 **서버만** 검사합니다. `TEXT`는 글자 수가 아니라 65,535바이트까지 받으므로, DB 방어선은 5,000자보다 넓습니다(5,000자 × 최대 4바이트 = 20,000바이트라 언제나 들어감).
+- `NOT NULL` (`title`, `content`) → `REQUIRED_TITLE`·`REQUIRED_CONTENT`의 마지막 방어선(`null`만 막음, 빈 문자열은 서버가 막음 — users와 같음).
+- 외래 키 `org_id` → 없는 조직의 공지가 생기지 않습니다. 외래 키 `author_id` → 작성자 `users` 행이 반드시 있으므로 `authorName`을 만드는 JOIN이 공지를 빠뜨리지 않습니다. 공지를 가진 사용자는 삭제가 거부됩니다(1451, MVP에 사용자 삭제 없음).
+- `updated_at NULL` → NOTICE-02 응답 `updatedAt: null`(수정된 적 없음)의 근거.
+- 공지에는 `UNIQUE`가 없음 → NOTICE-03에 409가 없는 이유(같은 제목 허용, 두 번 클릭은 프론트가 막음).
+
+**SQL 조건 → 응답**
+
+- NOTICE-01: `SELECT n.id, n.title, u.name AS author_name, n.created_at FROM notices n JOIN users u ON u.id = n.author_id WHERE n.org_id = ? ORDER BY n.created_at DESC, n.id DESC`. 다른 조직 회원은 그 전에 멤버십 미들웨어에서 404 `ORG_NOT_FOUND`로 막힙니다.
+- NOTICE-02: `... WHERE n.id = ? AND n.org_id = ?` → 0행이면 404 `NOTICE_NOT_FOUND` (없는 공지, **다른 조직의 공지**).
+- NOTICE-03: `INSERT INTO notices (org_id, author_id, title, content) VALUES (URL의 조직 ID, 토큰의 사용자 ID, ?, ?)` → 응답 `noticeId` = insertId. body의 `orgId`·`authorId`는 무시합니다.
+- NOTICE-04: `UPDATE notices SET title = ?, content = ?, updated_at = 지금 WHERE id = ? AND org_id = ?` → 찾은 행이 0개면 404 `NOTICE_NOT_FOUND`. 성공하면 NOTICE-02와 같은 SELECT로 다시 읽어 응답합니다.
+- NOTICE-05: `DELETE FROM notices WHERE id = ? AND org_id = ?` → 지운 행이 0개면 404 `NOTICE_NOT_FOUND` (다른 운영진이 먼저 삭제한 경우 포함).
+
+**응답 필드 ↔ 칼럼**
+
+| 응답 필드 | 칼럼 | API |
 |---|---|---|
-| id | INT UNSIGNED PK | |
-| org_id | FK → organizations | 모든 조회·수정·삭제의 조건 (IDOR 방어) |
-| author_id | FK → users | 서버가 토큰의 사용자 ID로 넣음 |
-| title | VARCHAR(100) | 1~100자 |
-| body | TEXT | 1~5,000자 일반 텍스트 |
-| created_at | DATETIME | 작성 시각 |
-| updated_at | DATETIME NULL | 수정된 적 없으면 NULL, NOTICE-04에서 기록 |
+| `noticeId` | `id` | NOTICE-01~04 |
+| `title` | `title` | NOTICE-01·02·04 |
+| `content` | `content` | NOTICE-02·04 |
+| `authorName` | 🟡 `users.name` (`author_id`로 JOIN, **읽는 시점의 이름**) | NOTICE-01·02·04 |
+| `createdAt` | `created_at` | NOTICE-01·02·04 |
+| `updatedAt` | `updated_at` | NOTICE-02·04 |
 
-- `INDEX(org_id, created_at)`: 공지 목록(조직별 최신순)용
+- 🟡 **결정 필요 (임시값)** `authorName`은 칼럼으로 저장하지 않고 조회할 때 `users`와 JOIN해서 만듭니다. 작성자가 이름을 바꾸면 **예전 공지도 바뀐 이름**으로 보입니다 (MVP에는 이름 변경 API가 없어 아직 일어나지 않음).
 
 ---
 
@@ -287,6 +327,8 @@ CREATE TABLE memberships (
 | D5 | `requested_at` + `joined_at` 두 칼럼 | 행을 재사용하므로 신청 시각과 가입 시각이 따로 필요. 회원 목록 가입일 = `joined_at` |
 | D6 | DATETIME + 세션 시간대 UTC 고정 | TIMESTAMP는 2038년 한계와 자동 시간대 변환으로 헷갈림. DATETIME은 받은 값 그대로 저장하므로 연결 시간대를 UTC로 고정하면 규칙이 하나 |
 | D7 | 글자 수는 코드 포인트 기준 (`[...str].length`) | JS `length`(UTF-16)와 VARCHAR(글자)의 차이를 없애 '100자'가 화면·서버·DB에서 같은 뜻이 되게 |
+| D8 | `memberships`에 상태–역할·가입 시각 `CHECK` | ACTIVE면 역할·가입 시각 필수, PENDING이면 둘 다 NULL을 DB가 강제(D2·D5). 승인 SQL 실수를 3819 에러로 바로 드러냄. 그 밖의 상태는 핵심 단계에서 정함 |
+| D9 | 🟡 결정 필요 (임시값) `authorName`은 `users`와 JOIN한 현재 이름 | 작성자 이름 칼럼을 공지에 복사하지 않음. 이름이 바뀌면 예전 공지도 새 이름 |
 
 ---
 
@@ -307,4 +349,4 @@ CREATE TABLE memberships (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답)으로 작성 시작. `users`·`organizations`·`memberships` 완료 |
+| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답)으로 작성 시작. 테이블 4개 완료, `notices.body` → `content`, D8 추가 |

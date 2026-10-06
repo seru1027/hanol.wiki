@@ -4,8 +4,6 @@
 > 기준 문서: [[API 명세서|API-명세서]] v0.1. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 
-> 🚧 **작성 중** — 테이블 4개 재정리 완료(🟡 1건 결정 대기). ERD·공통 규칙 마무리와 SQL 실행 확인이 남았습니다.
-
 ---
 
 ## 0. 공통 규칙
@@ -30,8 +28,16 @@
 | 글자 수 | `VARCHAR(n)`의 n은 글자 수. 서버 검사도 `[...str].length`(코드 포인트)로 같은 기준 (D7) |
 | 문자셋 | DB 기본 `utf8mb4` / `utf8mb4_0900_ai_ci`. 칼럼에 따로 적지 않으면 이 값을 물려받음 |
 | 조직 데이터 | 조직에 속한 테이블은 모두 `org_id`를 가지며, 조회·수정·삭제 SQL에 항상 `org_id` 조건을 겁니다 (IDOR 방어) |
-| 중복 에러 | `UNIQUE` 위반은 MySQL 에러 1062(`ER_DUP_ENTRY`). 서버는 미리 조회하지 않고 1062를 409로 바꿔 응답합니다 (동시 요청에도 1건만 성공) |
-| 길이 초과 | 서버 검사가 먼저 400으로 막습니다. DB는 strict 모드라 초과 값을 잘라 저장하지 않고 에러(1406)를 냅니다 → 서버 버그이므로 500 |
+| 검사 순서 | 서버 검사가 먼저 400으로 막습니다. DB 제약(`NOT NULL`·길이·`CHECK`)은 서버 버그를 잡는 마지막 방어선이고, 예외는 `UNIQUE`(아래 1062) |
+
+### 0-3. MySQL 에러 → 응답
+
+| 에러 | 뜻 | 응답 | 나오는 곳 |
+|---|---|---|---|
+| 1062 `ER_DUP_ENTRY` | `UNIQUE` 위반 | 사용자가 고른 값이면 **409** (미리 조회하지 않고 1062를 바꿔 응답, 동시 요청에도 1건만 성공). 서버가 뽑은 값이면 다시 뽑기 | AUTH-01(409), JOIN-02(조건부 UPDATE로 이어짐), JOIN-01(재시도) |
+| 1406 `ER_DATA_TOO_LONG` | `VARCHAR` 길이 초과 (strict 모드라 잘라 저장하지 않음) | 500 — 서버 길이 검사가 빠진 버그 | 모든 문자열 칼럼 |
+| 1451 `ER_ROW_IS_REFERENCED_2` | 다른 행이 참조 중인 행을 삭제 | 500 — MVP에는 사용자·조직 삭제가 없음 | `users`, `organizations` |
+| 3819 `ER_CHECK_CONSTRAINT_VIOLATED` | `CHECK` 위반 | 500 — 상태와 역할을 함께 바꾸지 않은 버그 | `memberships` (D8) |
 
 ---
 
@@ -267,7 +273,7 @@ API 명세: NOTICE-01(공지 목록), NOTICE-02(공지 상세), NOTICE-03(공지
 CREATE TABLE notices (
   id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
   org_id     INT UNSIGNED  NOT NULL,  -- 서버가 URL의 조직 ID로 넣는다. 모든 조회·수정·삭제의 조건 (IDOR 방어)
-  author_id  INT UNSIGNED  NOT NULL,  -- 서버가 토큰의 사용자 ID로 넣는다. 응답 authorName은 users와 JOIN
+  author_id  INT UNSIGNED  NOT NULL,  -- 서버가 토큰의 사용자 ID로 넣는다. 응답 authorName은 users와 JOIN한 현재 이름 (D9)
   title      VARCHAR(100)  NOT NULL,  -- 앞뒤 공백 제거 후 1~100자
   -- API 명세서 NOTICE ②: body → content (HTTP 요청 본문 req.body와 헷갈리지 않게)
   content    TEXT          NOT NULL,  -- 앞뒤 공백 제거 후 1~5,000자 일반 텍스트, 그 밖에는 입력 그대로 저장 (TEXT 최대 65,535바이트)
@@ -308,11 +314,11 @@ CREATE TABLE notices (
 | `noticeId` | `id` | NOTICE-01~04 |
 | `title` | `title` | NOTICE-01·02·04 |
 | `content` | `content` | NOTICE-02·04 |
-| `authorName` | 🟡 `users.name` (`author_id`로 JOIN, **읽는 시점의 이름**) | NOTICE-01·02·04 |
+| `authorName` | `users.name` (`author_id`로 JOIN, **읽는 시점의 이름**, D9) | NOTICE-01·02·04 |
 | `createdAt` | `created_at` | NOTICE-01·02·04 |
 | `updatedAt` | `updated_at` | NOTICE-02·04 |
 
-- 🟡 **결정 필요 (임시값)** `authorName`은 칼럼으로 저장하지 않고 조회할 때 `users`와 JOIN해서 만듭니다. 작성자가 이름을 바꾸면 **예전 공지도 바뀐 이름**으로 보입니다 (MVP에는 이름 변경 API가 없어 아직 일어나지 않음).
+- `authorName`은 칼럼으로 저장하지 않고 (D9) 조회할 때 `users`와 JOIN해서 만듭니다. 작성자가 이름을 바꾸면 **예전 공지도 바뀐 이름**으로 보입니다 (MVP에는 이름 변경 API가 없어 아직 일어나지 않음).
 
 ---
 
@@ -328,7 +334,7 @@ CREATE TABLE notices (
 | D6 | DATETIME + 세션 시간대 UTC 고정 | TIMESTAMP는 2038년 한계와 자동 시간대 변환으로 헷갈림. DATETIME은 받은 값 그대로 저장하므로 연결 시간대를 UTC로 고정하면 규칙이 하나 |
 | D7 | 글자 수는 코드 포인트 기준 (`[...str].length`) | JS `length`(UTF-16)와 VARCHAR(글자)의 차이를 없애 '100자'가 화면·서버·DB에서 같은 뜻이 되게 |
 | D8 | `memberships`에 상태–역할·가입 시각 `CHECK` | ACTIVE면 역할·가입 시각 필수, PENDING이면 둘 다 NULL을 DB가 강제(D2·D5). 승인 SQL 실수를 3819 에러로 바로 드러냄. 그 밖의 상태는 핵심 단계에서 정함 |
-| D9 | 🟡 결정 필요 (임시값) `authorName`은 `users`와 JOIN한 현재 이름 | 작성자 이름 칼럼을 공지에 복사하지 않음. 이름이 바뀌면 예전 공지도 새 이름 |
+| D9 | `authorName`은 `users`와 JOIN한 현재 이름 | 공지는 '누가 썼나'를 알아보는 용도라 현재 이름이 덜 헷갈림. 이름을 한 곳(`users.name`)에만 두어 어긋날 일이 없음. 작성 당시 이름이 필요해지면 그때 칼럼 추가 |
 
 ---
 
@@ -349,4 +355,4 @@ CREATE TABLE notices (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답)으로 작성 시작. 테이블 4개 완료, `notices.body` → `content`, D8 추가 |
+| v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답 · SQL 조건 → 응답)으로 MVP 테이블 4개 작성. `notices.body` → `content`(API 명세서 NOTICE ②), D8 상태–역할 `CHECK`, D9 `authorName`은 현재 이름. 로컬 MySQL 임시 DB에서 실행·제약 위반 확인 |

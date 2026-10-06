@@ -93,8 +93,8 @@
 | JOIN-03 | 가입 신청 목록 | GET | `/api/orgs/:orgId/join-requests` | ✅ 작성 |
 | JOIN-04 | 가입 승인 | POST | `/api/orgs/:orgId/join-requests/:membershipId/approve` | ✅ 작성 |
 | MEMBER-01 | 회원 목록 | GET | `/api/orgs/:orgId/members` | ✅ 작성 |
-| NOTICE-01 | 공지 목록 | | | 예정 |
-| NOTICE-02 | 공지 상세 | | | 예정 |
+| NOTICE-01 | 공지 목록 | GET | `/api/orgs/:orgId/notices` | ✅ 작성 |
+| NOTICE-02 | 공지 상세 | GET | `/api/orgs/:orgId/notices/:noticeId` | ✅ 작성 |
 | NOTICE-03 | 공지 작성 | | | 예정 |
 | NOTICE-04 | 공지 수정 | | | 예정 |
 | NOTICE-05 | 공지 삭제 | | | 예정 |
@@ -383,9 +383,8 @@
 > | OWNER, ADMIN | `membershipId`, `loginId`, `name`, `role`, `joinedAt` |
 > | MEMBER | `name`, `role` |
 >
+> 가입일(`joinedAt`, DB의 `joined_at`)은 회비 납부 대상 판단 같은 관리용 정보라 회장·운영진에게만 보냅니다.
 > 목록에는 최소 1명(나)이 있습니다. ‘나’ 표시(`isMe`)는 화면정의서 결정대로 담지 않습니다.
-
-🟡 **결정 필요 (임시값으로 작성)** — MEMBER-01 ①: 가입일(`joinedAt`)을 누구에게 보여줄지
 
 | Response status | data |
 |---|---|
@@ -395,8 +394,44 @@
 
 ---
 
+## NOTICE-01. 공지 목록
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| GET | `/api/orgs/:orgId/notices` | 없음 | 동아리의 공지 목록. 허용 역할: 모두. 본문은 담지 않음 (상세에서) |
+
+> 조직 API 공통 에러 ①~③을 따릅니다. **B 조직 회원이 A 조직 공지 목록을 요청하면 여기서(멤버십 검사) 404로 차단됩니다 — MVP 완료 기준.**
+> SQL: `WHERE n.org_id = ?`, 작성자 이름은 `users`와 JOIN. 정렬은 최신순(`created_at DESC, id DESC` — 같은 초에 쓴 공지도 순서가 고정되게).
+> 페이지네이션은 학습용 확장 단계라 MVP는 전체를 돌려줍니다(목록을 객체로 감싸 두었으므로 나중에 필드만 추가). 동아리 홈 공지 박스는 같은 API 결과에서 프론트가 앞의 5개만 표시합니다.
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"GET_NOTICES_SUCCESS", "message":null, "data":{ "notices":[ { "noticeId":5, "title":"10월 정기 모임 안내", "authorName":"김철수", "createdAt":"2026-10-05T09:30:00.000Z" } ] } }` |
+| 200 | `{ "status":200, "code":"GET_NOTICES_SUCCESS", "message":null, "data":{ "notices":[] } }` (0건) |
+| 400 · 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`INVALID_ORG_ID`, `UNAUTHORIZED`, `MEMBERSHIP_PENDING`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
+
+## NOTICE-02. 공지 상세
+
+| Request method | url | body | 설명 |
+|---|---|---|---|
+| GET | `/api/orgs/:orgId/notices/:noticeId` | 없음 | 공지 하나의 전체 내용. 허용 역할: 모두 |
+
+> 조직 API 공통 에러 ①~③ 다음에 공지 ID를 검사합니다: 1 이상의 정수가 아니면 400 `INVALID_NOTICE_ID`.
+> 공지가 URL의 조직 것인지 SQL로 확인합니다(IDOR 방어): `SELECT ... WHERE n.id = ? AND n.org_id = ?` → 없는 공지, 다른 조직의 공지는 모두 404 `NOTICE_NOT_FOUND`. **A 회원이 `/orgs/A/notices/(B 공지 ID)`를 요청하면 여기서 차단됩니다 — MVP 완료 기준.**
+> `updatedAt`은 수정된 적 없으면 `null`입니다. 본문은 일반 텍스트이며 화면은 React 기본 출력 + 줄바꿈 유지(CSS `pre-wrap`)로 표시합니다(`dangerouslySetInnerHTML` 금지, XSS 방어).
+> 수정·삭제 버튼 표시는 ORG-03의 `myRole`로 판단하고, 실제 권한 검사는 NOTICE-04·05에서 합니다.
+
+| Response status | data |
+|---|---|
+| 200 | `{ "status":200, "code":"GET_NOTICE_SUCCESS", "message":null, "data":{ "noticeId":5, "title":"10월 정기 모임 안내", "body":"10월 12일 토요일 오후 2시\n동아리방에서 모입니다.", "authorName":"김철수", "createdAt":"2026-10-05T09:30:00.000Z", "updatedAt":null } }` |
+| 400 | `{ "status":400, "code":"INVALID_NOTICE_ID", "message":null, "data":null }` (조직 ID 형식은 공통 `INVALID_ORG_ID`) |
+| 404 | `{ "status":404, "code":"NOTICE_NOT_FOUND", "message":null, "data":null }` |
+| 401 · 403 · 404 · 500 | 조직 API 공통 에러 (`UNAUTHORIZED`, `MEMBERSHIP_PENDING`, `ORG_NOT_FOUND`, `INTERNAL_SERVER_ERROR`) |
+
+---
+
 ## 변경 이력
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록 |
+| v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세 |

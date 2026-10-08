@@ -184,7 +184,7 @@ CREATE TABLE organizations (
 
 ## 3. memberships 테이블
 
-API 명세: ORG-01(조직 생성), ORG-02(내 조직 목록), JOIN-02(가입 신청), JOIN-03(가입 신청 목록), JOIN-04(가입 승인), MEMBER-01(회원 목록), **조직 API 공통 에러 ③ 멤버십·④ 역할**(ORG-03, JOIN-01, JOIN-03·04, MEMBER-01, NOTICE-01~05) 반영
+API 명세: ORG-01(조직 생성), ORG-02(내 조직 목록), JOIN-02(가입 신청), JOIN-03(가입 신청 목록), JOIN-04(가입 승인), MEMBER-01(회원 목록), **조직 API 공통 에러의 멤버십·역할 검사**(ORG-03, JOIN-01, JOIN-03·04, MEMBER-01, NOTICE-01~05) 반영
 
 ```sql
 CREATE TABLE memberships (
@@ -227,20 +227,20 @@ CREATE TABLE memberships (
 
 - `(user_id, org_id)`: `UNIQUE` → JOIN-02 409 `JOIN_ALREADY_REQUESTED`·`ALREADY_ORG_MEMBER`의 출발점. 새 신청의 INSERT가 1062로 실패하면 기존 행이 있다는 뜻이고, 아래 조건부 UPDATE로 넘어갑니다.
 - `(user_id, org_id)`: `UNIQUE` → 멤버십 미들웨어의 조회가 **최대 1행**인 근거. 내 상태가 둘로 갈릴 일이 없습니다.
-- `status ENUM ... NOT NULL` → 조직 API 공통 에러 ③: `ACTIVE`만 통과, `PENDING` → 403 `MEMBERSHIP_PENDING`, `REJECTED`·행 없음 → 404 `ORG_NOT_FOUND`. ENUM이라 이 세 값 말고는 저장될 수 없습니다.
-- `role ENUM ... NULL` → 조직 API 공통 에러 ④ 403 `INSUFFICIENT_ROLE`: API의 허용 역할 목록에 내 `role`이 없으면 403. ③을 통과한 ACTIVE만 ④에 오므로 `role`은 항상 값이 있습니다.
+- `status ENUM ... NOT NULL` → 조직 API 공통 에러의 멤버십 검사: `ACTIVE`만 통과, `PENDING` → 403 `MEMBERSHIP_PENDING`, `REJECTED`·행 없음 → 404 `ORG_NOT_FOUND`. ENUM이라 이 세 값 말고는 저장될 수 없습니다.
+- `role ENUM ... NULL` → 조직 API 공통 에러의 역할 검사 403 `INSUFFICIENT_ROLE`: API의 허용 역할 목록에 내 `role`이 없으면 403. 멤버십 검사를 통과한 ACTIVE만 역할 검사에 오므로 `role`은 항상 값이 있습니다.
 - `id` (기본 키) → JOIN-03 응답 `membershipId`, JOIN-04 URL의 `:membershipId`.
 - 외래 키 `user_id`·`org_id` → 없는 사용자·조직의 멤버십이 생기지 않습니다. MVP에는 사용자·조직 삭제가 없어 `ON DELETE`는 기본값(참조 중이면 삭제 거부)입니다.
 - `CHECK chk_memberships_status_role` (D8) → API 응답은 없습니다. 승인 SQL에서 `role`을 빠뜨리는 것 같은 서버 버그를 3819 에러(→ 500)로 바로 드러냅니다.
 
 **SQL 조건 → 응답**
 
-- **멤버십 미들웨어** (조직 API 공통 ③): `SELECT id, role, status FROM memberships WHERE user_id = ? AND org_id = ?` → 0행 또는 `REJECTED`면 404 `ORG_NOT_FOUND`, `PENDING`이면 403 `MEMBERSHIP_PENDING`, `ACTIVE`면 통과(요청에 역할·상태를 붙임). 없는 조직과 내가 회원이 아닌 조직이 같은 404가 되는 것도 이 한 문장 덕분입니다.
-- **JOIN-02 가입 신청** (409 ②):
+- **멤버십 미들웨어** (조직 API 공통 에러의 멤버십 검사): `SELECT id, role, status FROM memberships WHERE user_id = ? AND org_id = ?` → 0행 또는 `REJECTED`면 404 `ORG_NOT_FOUND`, `PENDING`이면 403 `MEMBERSHIP_PENDING`, `ACTIVE`면 통과(요청에 역할·상태를 붙임). 없는 조직과 내가 회원이 아닌 조직이 같은 404가 되는 것도 이 한 문장 덕분입니다.
+- **JOIN-02 가입 신청** (409 `JOIN_ALREADY_REQUESTED`·`ALREADY_ORG_MEMBER`):
   1. `INSERT INTO memberships (user_id, org_id, status) VALUES (?, ?, 'PENDING')` → 성공하면 201
   2. 1062면 `UPDATE memberships SET role = NULL, status = 'PENDING', requested_at = 지금, joined_at = NULL WHERE user_id = ? AND org_id = ? AND status NOT IN ('PENDING', 'ACTIVE')` → 바뀐 행 1개면 201 (REJECTED 행 재사용)
   3. 바뀐 행 0개면 `SELECT status ...`로 현재 상태를 보고 `PENDING` → 409 `JOIN_ALREADY_REQUESTED`, `ACTIVE` → 409 `ALREADY_ORG_MEMBER`
-- **JOIN-04 가입 승인** (409 ③): `UPDATE memberships SET status = 'ACTIVE', role = 'MEMBER', joined_at = 지금 WHERE id = ? AND org_id = ? AND status = 'PENDING'` → 바뀐 행 0개면 `WHERE id = ? AND org_id = ?`로 다시 조회해 없으면 404 `JOIN_REQUEST_NOT_FOUND`(없는 ID, 다른 조직의 ID), 있으면 409 `JOIN_REQUEST_ALREADY_PROCESSED`(다른 운영진이 먼저 승인).
+- **JOIN-04 가입 승인** (데이터 격리 404 + 비즈니스 규칙 409를 한 문장으로): `UPDATE memberships SET status = 'ACTIVE', role = 'MEMBER', joined_at = 지금 WHERE id = ? AND org_id = ? AND status = 'PENDING'` → 바뀐 행 0개면 `WHERE id = ? AND org_id = ?`로 다시 조회해 없으면 404 `JOIN_REQUEST_NOT_FOUND`(없는 ID, 다른 조직의 ID), 있으면 409 `JOIN_REQUEST_ALREADY_PROCESSED`(다른 운영진이 먼저 승인).
 - **JOIN-03 신청 목록**: `WHERE m.org_id = ? AND m.status = 'PENDING' ORDER BY m.requested_at` (`users`와 JOIN해 `loginId`·`name`). `idx_memberships_org_status` 사용.
 - **MEMBER-01 회원 목록**: `WHERE m.org_id = ? AND m.status = 'ACTIVE' ORDER BY m.role, m.joined_at` (D3). `idx_memberships_org_status` 사용.
 - **ORG-02 내 조직 목록**: `WHERE m.user_id = ? AND m.status IN ('ACTIVE', 'PENDING') ORDER BY m.requested_at` (`organizations`와 JOIN해 `name`). `uq_memberships_user_org`의 왼쪽 칼럼(`user_id`)으로 찾습니다.
@@ -356,5 +356,5 @@ CREATE TABLE notices (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ④ ORG-03이 `organizations`를 읽지 않음 (API 명세서 ORG-03에서 `name` 제거): organizations의 반영 API·SQL 조건·응답 필드에서 ORG-03 제외 |
+| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). 피드백 4: ORG-03이 `organizations`를 읽지 않음 (API 명세서 ORG-03에서 `name` 제거): organizations의 반영 API·SQL 조건·응답 필드에서 ORG-03 제외. 피드백 5: 검사 단계를 번호 대신 이름으로 (memberships, `schema.sql` 주석) |
 | v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답 · SQL 조건 → 응답)으로 MVP 테이블 4개 작성. `notices.body` → `content`(API 명세서 NOTICE ②), D8 상태–역할 `CHECK`, D9 `authorName`은 현재 이름. 로컬 MySQL 임시 DB에서 실행·제약 위반 확인 |

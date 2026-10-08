@@ -65,23 +65,31 @@
 | 500 | `INTERNAL_SERVER_ERROR` | 서버·DB 오류 (예상하지 못한 모든 실패) |
 
 > **어떤 실패든 위 응답 형식(0-2)의 JSON으로 답합니다.** Express 기본 동작은 HTML 에러 페이지라, 프론트의 `res.json()`이 실패해 `code`를 읽지 못합니다.
-> 구현: 모든 라우터 뒤에 ① 어느 라우터에도 맞지 않은 요청을 `NOT_FOUND`로 답하는 함수, ② 맨 끝에 에러 처리 함수 하나를 둡니다. ②는 어디서 난 에러든 받아서 JSON 문법 오류는 `INVALID_JSON`, 나머지는 `INTERNAL_SERVER_ERROR`로 바꿔 응답합니다.
+> 구현: 모든 라우터 뒤에 어느 라우터에도 맞지 않은 요청을 `NOT_FOUND`로 답하는 함수를, 맨 끝에 에러 처리 함수 하나를 둡니다. 에러 처리 함수는 어디서 난 에러든 받아서 JSON 문법 오류는 `INVALID_JSON`, 나머지는 `INTERNAL_SERVER_ERROR`로 바꿔 응답합니다.
 > `INVALID_JSON`·`NOT_FOUND`는 API에 도착하기 전에 나는 에러라 API별 응답 표에는 적지 않습니다. `NOT_FOUND`는 **주소 자체가 없음**이고, `ORG_NOT_FOUND`·`NOTICE_NOT_FOUND`는 주소는 맞는데 **대상이 없음**입니다.
 > body가 아예 없는 요청(빈 body, `Content-Type` 없음)은 JSON 오류가 아니라 빈 객체 `{}`로 보고 검사합니다 → 첫 필수 필드의 `REQUIRED_*` 400.
 
-**조직 API 공통 에러** — URL에 조직 ID가 있는 모든 API(`/api/orgs/:orgId/...`)가 아래 순서로 검사합니다.
+**조직 API 공통 에러** — URL에 조직 ID가 있는 모든 API(`/api/orgs/:orgId/...`)가 아래 순서로 검사합니다. 문서마다 번호가 달라 헷갈리지 않도록 검사는 **번호 대신 이름으로 부릅니다** (기능정의서·ERD 설계서·`schema.sql` 공통).
 
-| 순서 | status | code | 언제 |
-|---|---|---|---|
-| ① 로그인 | 401 | `UNAUTHORIZED` | 위와 같음 |
-| ② 조직 ID 형식 | 400 | `INVALID_ORG_ID` | URL의 조직 ID가 1 이상의 정수가 아님 (`abc`, `0`, `-1`, `1.5`) |
-| ③ 멤버십 | 404 | `ORG_NOT_FOUND` | 없는 조직, 또는 내가 ACTIVE·PENDING이 아닌 조직 (멤버십 없음·REJECTED 등). 존재를 드러내지 않도록 같은 응답 |
-| ③ 멤버십 | 403 | `MEMBERSHIP_PENDING` | 가입 승인 대기 중 (PENDING). 프론트는 ‘승인 대기중’ 안내 |
-| ④ 역할 | 403 | `INSUFFICIENT_ROLE` | 회장·운영진 전용 API에 일반 회원(MEMBER)이 요청 |
+**로그인 → ID 형식 → 멤버십 → 역할 → 입력값 → 데이터 격리 → 비즈니스 규칙**
 
+| 검사 | status | code | 언제 | 어디서 |
+|---|---|---|---|---|
+| 로그인 | 401 | `UNAUTHORIZED` | 위와 같음 | 인증 미들웨어 |
+| ID 형식 | 400 | `INVALID_ORG_ID` | URL의 조직 ID가 1 이상의 정수가 아님 (`abc`, `0`, `-1`, `1.5`) | 모든 조직 API |
+| ID 형식 | 400 | `INVALID_MEMBERSHIP_ID`, `INVALID_NOTICE_ID` | URL의 멤버십 ID(JOIN-04)·공지 ID(NOTICE-02·04·05)가 1 이상의 정수가 아님. 조직 ID 다음에 검사 | 그 ID가 URL에 있는 API |
+| 멤버십 | 404 | `ORG_NOT_FOUND` | 없는 조직, 또는 내가 ACTIVE·PENDING이 아닌 조직 (멤버십 없음·REJECTED 등). 존재를 드러내지 않도록 같은 응답 | 멤버십 미들웨어 |
+| 멤버십 | 403 | `MEMBERSHIP_PENDING` | 가입 승인 대기 중 (PENDING). 프론트는 ‘승인 대기중’ 안내 | 멤버십 미들웨어 |
+| 역할 | 403 | `INSUFFICIENT_ROLE` | 회장·운영진 전용 API에 일반 회원(MEMBER)이 요청 | 역할 미들웨어 (허용 역할이 정해진 API만) |
+| 🟡 입력값 | 400 | `REQUIRED_*`, `INVALID_*` | 요청 body 검사 (0-3) | body가 있는 API (NOTICE-03·04) |
+| 데이터 격리 | 404 | `JOIN_REQUEST_NOT_FOUND`, `NOTICE_NOT_FOUND` | 대상(신청·공지)이 없거나 URL의 조직 것이 아님 | 각 API의 SQL `AND org_id = ?` |
+| 비즈니스 규칙 | 409 | `JOIN_REQUEST_ALREADY_PROCESSED` | 대상은 맞지만 상태가 요청과 맞지 않음 | 각 API |
+
+> **ID 형식은 DB를 읽기 전에 URL의 ID를 모두 한 번에 검사합니다.** 그래서 회원이 아닌 조직의 `/notices/abc`도 404가 아니라 400입니다. 400은 조직이 있는지 알려주지 않으므로 존재를 숨기는 규칙과 부딪히지 않습니다.
 > 멤버십 미들웨어 규칙: **ACTIVE만 통과, PENDING은 403, 나머지는 모두 404** (REJECTED, 핵심 단계의 탈퇴·추방 포함).
 > 역할 미들웨어 규칙: API마다 허용 역할 목록을 받아, 내 역할이 목록에 없으면 403. 각 API 설명에 ‘허용 역할’로 적습니다.
-> 대상(공지·멤버십 등)이 URL의 조직 것인지 확인하는 검사(⑤ 데이터 격리)는 미들웨어가 아니라 각 API의 SQL `WHERE ... AND org_id = ?`에서 합니다.
+> 데이터 격리는 미들웨어가 아니라 각 API의 SQL `WHERE ... AND org_id = ?`에서 합니다. JOIN-04는 데이터 격리와 비즈니스 규칙을 UPDATE 한 문장으로 함께 처리합니다.
+> 🟡 결정 필요 (임시값): ‘입력값’은 멘토 제안 이름 목록에 없는 단계입니다. 지금 명세의 순서(NOTICE-04: 역할 다음, UPDATE 전에 body 검사)를 이름으로 적어 넣었습니다.
 
 ---
 
@@ -261,7 +269,7 @@
 |---|---|---|---|
 | GET | `/api/orgs/:orgId` | 없음 | 동아리 홈 진입 확인: 내가 이 동아리의 ACTIVE 회원인지와 내 역할. 로그인 필요, 그 동아리의 ACTIVE 회원만 |
 
-> **멤버십 미들웨어를 처음 만드는 API입니다.** 위의 조직 API 공통 에러 ①~③을 그대로 따릅니다. 미들웨어는 통과하면 요청에 내 멤버십(역할·상태)을 붙이고, 이후 모든 조직 API가 재사용합니다.
+> **멤버십 미들웨어를 처음 만드는 API입니다.** 위의 조직 API 공통 에러 로그인 → ID 형식 → 멤버십을 그대로 따릅니다. 미들웨어는 통과하면 요청에 내 멤버십(역할·상태)을 붙이고, 이후 모든 조직 API가 재사용합니다.
 > 응답의 `myRole`은 화면 표시용입니다(버튼 보이기·숨기기). 실제 권한 검사는 서버가 각 기능에서 합니다.
 > **동아리 이름은 담지 않습니다.** 화면은 동아리명을 ORG-02 내 조직 목록에서 찾습니다(화면정의서 결정 P). 응답은 이미 가진 값(형식 검사를 통과해 숫자로 바꾼 URL의 조직 ID, 멤버십 미들웨어가 읽은 내 역할)만으로 만들어 추가 SQL이 없습니다.
 > 동아리 홈의 공지·멤버·가입 관리 박스는 이 응답에 담지 않고, 기능별 API(NOTICE-01, MEMBER-01, JOIN-03)를 따로 호출합니다.
@@ -287,7 +295,7 @@
 |---|---|---|---|
 | POST | `/api/orgs/:orgId/invite-code` | 없음 | 새 초대 코드를 만들어 저장하고 돌려줌. 이미 있으면 덮어써서 이전 코드는 즉시 무효 (이미 들어온 신청은 유지). 허용 역할: OWNER, ADMIN |
 
-> **역할 미들웨어를 처음 만드는 API입니다** (공통 에러 ④).
+> **역할 미들웨어를 처음 만드는 API입니다** (조직 API 공통 에러의 역할 검사).
 > 코드: 8자리, 영문 대문자+숫자에서 헷갈리는 문자(`0 O 1 I L`)를 뺀 31자 중에서 `crypto`로 뽑습니다 (`Math.random` 금지).
 > 코드는 서비스 전체에서 유일(UNIQUE)합니다. 다른 조직의 코드와 겹치면(1062) 새로 뽑아 다시 저장하고, 5번 연속 겹치면 500입니다. 경우의 수가 31⁸ ≈ 8,500억이라 실제로 겹칠 일은 거의 없습니다.
 > 저장은 `UPDATE organizations SET invite_code = ? WHERE id = ?`입니다. 매번 새 코드가 나오므로 같은 요청을 두 번 보내면 결과가 달라집니다(멱등이 아님) → PUT이 아니라 POST.
@@ -328,7 +336,7 @@
 > 신청자는 조직 ID를 모르고 코드만 알기 때문에, URL에 조직 ID가 없습니다. 그래서 조직 API 공통 에러(멤버십 미들웨어)를 거치지 않고, 코드로 조직을 찾습니다. 재발급으로 무효가 된 코드는 없는 코드(404)입니다.
 > 신청할 수 있는 경우: 멤버십 없음, REJECTED (핵심 단계의 탈퇴·추방 포함). PENDING이면 409, ACTIVE면 409.
 > 한 사람·한 동아리의 멤버십은 1행(UNIQUE)이므로, 기존 행이 있으면 **그 행을 재사용**합니다: `role = NULL, status = PENDING, requested_at = 지금, joined_at = NULL` (DB 설계 D2·D5).
-> 동시 요청 처리: ① INSERT를 먼저 시도 → ② 1062(이미 행 있음)면 `UPDATE ... WHERE user_id = ? AND org_id = ? AND status NOT IN ('PENDING','ACTIVE')` → ③ 바뀐 행이 0개면 현재 상태를 보고 409. 버튼을 두 번 눌러도 첫 요청만 201, 두 번째는 409입니다.
+> 동시 요청 처리: (1) INSERT를 먼저 시도 → (2) 1062(이미 행 있음)면 `UPDATE ... WHERE user_id = ? AND org_id = ? AND status NOT IN ('PENDING','ACTIVE')` → (3) 바뀐 행이 0개면 현재 상태를 보고 409. 버튼을 두 번 눌러도 첫 요청만 201, 두 번째는 409입니다.
 > 새 행이든 재사용이든 클라이언트 입장에서는 ‘신청이 새로 생김’이므로 모두 201입니다.
 > 응답 `data`는 ORG-02 내 조직 목록의 항목과 같은 모양이라, 프론트가 그대로 메인 카드 목록에 붙입니다(ORG-02 재호출 없음).
 
@@ -351,7 +359,7 @@
 |---|---|---|---|
 | GET | `/api/orgs/:orgId/join-requests` | 없음 | 이 동아리에 들어온 대기 중(PENDING) 가입 신청 목록. 허용 역할: OWNER, ADMIN |
 
-> 조직 API 공통 에러 ①~④를 따릅니다.
+> 조직 API 공통 에러 로그인 → ID 형식 → 멤버십 → 역할을 따릅니다.
 > 신청(PENDING)과 회원(ACTIVE)은 같은 `memberships` 테이블이지만 보는 사람·권한·항목·정렬이 달라서, `?status=` 필터 대신 기능마다 URL을 따로 둡니다 (회원 목록은 MEMBER-01 `/members`).
 > SQL에 조직 ID 조건을 반드시 겁니다: `WHERE m.org_id = ? AND m.status = 'PENDING'` → 다른 조직의 신청은 섞이지 않습니다. REJECTED·ACTIVE는 담지 않습니다.
 > 정렬은 `requested_at` 오름차순(오래된 신청 먼저). 0건이면 빈 목록입니다.
@@ -371,7 +379,7 @@
 |---|---|---|---|
 | POST | `/api/orgs/:orgId/join-requests/:membershipId/approve` | 없음 | 대기 중인 가입 신청 하나를 승인해 회원(ACTIVE, MEMBER)으로 만듦. 허용 역할: OWNER, ADMIN. 한 번에 한 명씩 (일괄 승인 없음) |
 
-> 조직 API 공통 에러 ①~④ 다음에, URL의 멤버십 ID를 검사합니다: 1 이상의 정수가 아니면 400 `INVALID_MEMBERSHIP_ID`.
+> 조직 API 공통 에러 로그인 → ID 형식 → 멤버십 → 역할을 따릅니다. ID 형식에서 조직 ID 다음에 URL의 멤버십 ID도 검사합니다: 1 이상의 정수가 아니면 400 `INVALID_MEMBERSHIP_ID`.
 > 한 문장으로 데이터 격리(IDOR 방어)와 동시 승인을 함께 처리합니다:
 > `UPDATE memberships SET status = 'ACTIVE', role = 'MEMBER', joined_at = 지금 WHERE id = ? AND org_id = ? AND status = 'PENDING'`
 > 바뀐 행이 0개면 `WHERE id = ? AND org_id = ?`로 다시 조회해 → 없으면(없는 ID, 다른 조직의 ID) 404 `JOIN_REQUEST_NOT_FOUND`, 있으면(다른 운영진이 먼저 처리) 409 `JOIN_REQUEST_ALREADY_PROCESSED`.
@@ -394,7 +402,7 @@
 |---|---|---|---|
 | GET | `/api/orgs/:orgId/members` | 없음 | 동아리의 회원(ACTIVE) 목록. 허용 역할: 모두 (OWNER, ADMIN, MEMBER). 단 **역할에 따라 응답 항목이 다름** |
 
-> 조직 API 공통 에러 ①~③을 따릅니다 (역할 검사 ④ 없음).
+> 조직 API 공통 에러 로그인 → ID 형식 → 멤버십을 따릅니다 (역할 검사 없음).
 > SQL: `WHERE m.org_id = ? AND m.status = 'ACTIVE'`. PENDING은 JOIN-03 신청 목록에서 봅니다.
 > 정렬: 역할 순(`ORDER BY m.role` → 회장·운영진·회원, DB 설계 D3), 같은 역할 안에서는 `joined_at` 오름차순(가입 순).
 > 같은 API에서 멤버십 미들웨어가 붙인 **내 역할**을 보고 항목을 고릅니다. 일반 회원 응답에서는 항목을 서버가 아예 빼고 보냅니다(프론트에서 숨기기 아님). 새 역할이 생겨도 기본은 일반 회원 항목(넣는 목록).
@@ -421,7 +429,7 @@
 |---|---|---|---|
 | GET | `/api/orgs/:orgId/notices` | 없음 | 동아리의 공지 목록. 허용 역할: 모두. 본문은 담지 않음 (상세에서) |
 
-> 조직 API 공통 에러 ①~③을 따릅니다. **B 조직 회원이 A 조직 공지 목록을 요청하면 여기서(멤버십 검사) 404로 차단됩니다 — MVP 완료 기준.**
+> 조직 API 공통 에러 로그인 → ID 형식 → 멤버십을 따릅니다. **B 조직 회원이 A 조직 공지 목록을 요청하면 여기서(멤버십 검사) 404로 차단됩니다 — MVP 완료 기준.**
 > SQL: `WHERE n.org_id = ?`, 작성자 이름은 `users`와 JOIN. 정렬은 최신순(`created_at DESC, id DESC` — 같은 초에 쓴 공지도 순서가 고정되게).
 > 페이지네이션은 학습용 확장 단계라 MVP는 전체를 돌려줍니다(목록을 객체로 감싸 두었으므로 나중에 필드만 추가). 동아리 홈 공지 박스는 같은 API 결과에서 프론트가 앞의 5개만 표시합니다.
 
@@ -437,7 +445,7 @@
 |---|---|---|---|
 | GET | `/api/orgs/:orgId/notices/:noticeId` | 없음 | 공지 하나의 전체 내용. 허용 역할: 모두 |
 
-> 조직 API 공통 에러 ①~③ 다음에 공지 ID를 검사합니다: 1 이상의 정수가 아니면 400 `INVALID_NOTICE_ID`.
+> 조직 API 공통 에러 로그인 → ID 형식 → 멤버십을 따릅니다. ID 형식에서 조직 ID 다음에 공지 ID도 검사합니다: 1 이상의 정수가 아니면 400 `INVALID_NOTICE_ID`.
 > 공지가 URL의 조직 것인지 SQL로 확인합니다(IDOR 방어): `SELECT ... WHERE n.id = ? AND n.org_id = ?` → 없는 공지, 다른 조직의 공지는 모두 404 `NOTICE_NOT_FOUND`. **A 회원이 `/orgs/A/notices/(B 공지 ID)`를 요청하면 여기서 차단됩니다 — MVP 완료 기준.**
 > `updatedAt`은 수정된 적 없으면 `null`입니다. 본문은 일반 텍스트이며 화면은 React 기본 출력 + 줄바꿈 유지(CSS `pre-wrap`)로 표시합니다(`dangerouslySetInnerHTML` 금지, XSS 방어).
 > 수정·삭제 버튼 표시는 ORG-03의 `myRole`로 판단하고, 실제 권한 검사는 NOTICE-04·05에서 합니다.
@@ -457,7 +465,7 @@
 |---|---|---|---|
 | POST | `/api/orgs/:orgId/notices` | `title: String,`<br>`content: String` | 필수: title, content. 허용 역할: OWNER, ADMIN. 서버는 제목·본문만 골라 받음 |
 
-> 조직 API 공통 에러 ①~④를 따릅니다.
+> 조직 API 공통 에러 로그인 → ID 형식 → 멤버십 → 역할을 따르고, 그다음 입력값을 검사합니다.
 > 새 공지의 조직은 서버가 **URL의 조직 ID**로, 작성자는 **토큰의 사용자 ID**로 넣습니다. 요청 body에 `orgId`·`authorId`가 와도 무시합니다(Mass Assignment 방어).
 > 제목: 앞뒤 공백 제거 후 1~100자, 문자 제한 없음. 본문: 앞뒤 공백 제거 후 1~5,000자, 일반 텍스트. 줄바꿈 등 가운데 공백은 그대로 둡니다.
 > 본문은 입력한 글자 그대로 저장합니다(`<script>` 같은 글자도 지우지 않음). 안전하게 출력하는 것은 화면의 일입니다(NOTICE-02). ‘그대로’는 글자를 지우지 않는다는 뜻이라, 앞뒤 공백 제거는 다른 입력과 똑같이 적용합니다.
@@ -481,7 +489,7 @@
 |---|---|---|---|
 | PUT | `/api/orgs/:orgId/notices/:noticeId` | `title: String,`<br>`content: String` | 제목·본문을 새 값으로 교체. 둘 다 필수(규칙은 NOTICE-03과 같음). 허용 역할: OWNER, ADMIN (작성자 본인 제한 없음) |
 
-> 조직 API 공통 에러 ①~④ 다음에 공지 ID 형식(400 `INVALID_NOTICE_ID`), 그다음 입력값을 검사합니다.
+> 조직 API 공통 에러 로그인 → ID 형식(조직 ID, 공지 ID 400 `INVALID_NOTICE_ID`) → 멤버십 → 역할 → 입력값 순서로 검사합니다.
 > 수정할 수 있는 값(제목·본문)을 **둘 다 보내서 통째로 교체**하므로 PATCH가 아니라 PUT입니다. 조직·작성자·작성 시각은 바꿀 수 없습니다.
 > `UPDATE notices SET title = ?, content = ?, updated_at = 지금 WHERE id = ? AND org_id = ?` → 해당 행이 없으면(없는 공지, 다른 조직의 공지) 404 `NOTICE_NOT_FOUND`. **A 회원이 B 공지 수정 시도 → 여기서 차단 — MVP 완료 기준.**
 > 동시 수정은 나중에 저장한 쪽이 덮어씁니다(충돌 감지 없음).
@@ -506,7 +514,7 @@
 |---|---|---|---|
 | DELETE | `/api/orgs/:orgId/notices/:noticeId` | 없음 | 공지를 완전 삭제(행을 DB에서 지움). 허용 역할: OWNER, ADMIN (작성자 본인 제한 없음) |
 
-> 조직 API 공통 에러 ①~④ 다음에 공지 ID 형식(400 `INVALID_NOTICE_ID`)을 검사합니다.
+> 조직 API 공통 에러 로그인 → ID 형식(조직 ID, 공지 ID 400 `INVALID_NOTICE_ID`) → 멤버십 → 역할 순서로 검사합니다.
 > `DELETE FROM notices WHERE id = ? AND org_id = ?` → 지운 행이 0개면(없는 공지, 다른 조직의 공지, 다른 운영진이 먼저 삭제) 404 `NOTICE_NOT_FOUND`. **A 회원이 B 공지 삭제 시도 → 여기서 차단 — MVP 완료 기준.**
 > 프론트는 확인창을 띄운 뒤 요청합니다. Soft Delete는 학습용 확장(조직 삭제)에서, 누가 지웠는지는 감사 로그(추가 기능)에서 다룹니다.
 
@@ -523,5 +531,5 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). ② 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4). ③ 쿠키 인증의 배포 조건(같은 사이트)과 개발 환경 CORS·credentials (0-1). ⑦ 로그인 에러 통일의 목적을 "아이디 존재 숨김"에서 "비밀번호 추측에 힌트 주지 않기"로 정정, 가짜 해시 비교는 학습용으로 유지 (AUTH-02). ④ ORG-03 응답에서 `name` 제거 → `{ orgId, myRole }`, 동아리명은 ORG-02에서 (ORG-03) |
+| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). 피드백 1: 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). 피드백 2: 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4). 피드백 3: 쿠키 인증의 배포 조건(같은 사이트)과 개발 환경 CORS·credentials (0-1). 피드백 7: 로그인 에러 통일의 목적을 "아이디 존재 숨김"에서 "비밀번호 추측에 힌트 주지 않기"로 정정, 가짜 해시 비교는 학습용으로 유지 (AUTH-02). 피드백 4: ORG-03 응답에서 `name` 제거 → `{ orgId, myRole }`, 동아리명은 ORG-02에서 (ORG-03). 피드백 5: 검사 단계를 번호 대신 이름으로(로그인 → ID 형식 → 멤버십 → 역할 → 입력값 → 데이터 격리 → 비즈니스 규칙), 멤버십·공지 ID 형식 검사를 멤버십 검사 앞으로 이동 (0-4, ORG-03, JOIN-01·03·04, MEMBER-01, NOTICE-01~05) |
 | v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 (NOTICE ① 본문 앞뒤 공백 제거, ② 필드 이름 content) |

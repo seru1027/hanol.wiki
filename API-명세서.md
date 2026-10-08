@@ -1,6 +1,6 @@
 # API 명세서
 
-> **v0.1** · 2026-10-06 · MVP API 18개
+> **v0.2** (🟡 멘토 피드백 반영 중, [이슈 #1](https://github.com/seru1027/35cheol/issues/1)) · 2026-10-08 · MVP API 18개
 > 기준 문서: Figma `02 기능정의서` (MVP 17개). 이 명세서의 API ID는 기능정의서의 기능 ID와 같습니다.
 > 이 명세서를 기준으로 만든 DB 설계: [[ERD 설계서|ERD-설계서]]
 
@@ -18,7 +18,7 @@
 | 이름 표기 | 요청·응답 JSON은 camelCase (`loginId`), DB 칼럼은 snake_case (`login_id`) |
 | 요청 body | 서버는 명세에 적힌 값만 골라 받고, 나머지는 무시 |
 | 시각 | UTC, ISO 8601 문자열 (`"2026-10-05T09:30:00.000Z"`). 화면이 브라우저 시간대로 바꿔 표시 |
-| 글자 수 | 앞뒤 공백 제거 후 `[...str].length`(코드 포인트)로 셈. DB `VARCHAR`와 같은 기준 |
+| 글자 수 | 앞뒤 공백 제거 후 `[...str].length`(코드 포인트)로 셈. DB `VARCHAR`와 같은 기준. **비밀번호는 예외**: 앞뒤 공백을 지우지 않고 입력 그대로 셈 (AUTH-01·02) |
 
 ### 0-2. 응답 형식
 
@@ -43,7 +43,7 @@
 | 상황 | 이름 | 예 |
 |---|---|---|
 | 성공 | `{기능}_SUCCESS` (조회는 `GET_{대상}_SUCCESS`, 생성은 `CREATE_{대상}_SUCCESS`) | `SIGNUP_SUCCESS`, `GET_ME_SUCCESS`, `CREATE_ORG_SUCCESS` |
-| 값이 없음 (없음·`null`·공백뿐) | `REQUIRED_{필드}` | `REQUIRED_LOGIN_ID` |
+| 값이 없음 (없음·`null`·공백뿐. 비밀번호는 없음·`null`·빈 문자열 `""`만) | `REQUIRED_{필드}` | `REQUIRED_LOGIN_ID` |
 | 문자열이 아님 | `INVALID_{필드}_TYPE` | `INVALID_LOGIN_ID_TYPE` |
 | 길이 범위 밖 | `INVALID_{필드}_LENGTH` | `INVALID_LOGIN_ID_LENGTH` |
 | 허용하지 않는 문자 | `INVALID_{필드}_FORMAT` | `INVALID_LOGIN_ID_FORMAT` |
@@ -105,9 +105,17 @@
 
 | Request method | url | body | 설명 |
 |---|---|---|---|
-| POST | `/api/auth/signup` | `loginId: String,`<br>`name: String,`<br>`password: String` | 필수: loginId, name, password. 아이디는 앞뒤 공백 제거·소문자 변환 후 검사·저장. 이름은 앞뒤 공백 제거 후 검사·저장. 비밀번호는 변환 없이 검사 후 bcrypt 해시로만 저장. 비밀번호 확인은 화면에서만 쓰고 보내지 않음. 로그인 필요 없음 |
+| POST | `/api/auth/signup` | `loginId: String,`<br>`name: String,`<br>`password: String` | 필수: loginId, name, password. 아이디는 앞뒤 공백 제거·소문자 변환 후 검사·저장. 이름은 앞뒤 공백 제거 후 검사·저장. 비밀번호는 변환 없이(앞뒤 공백도 지우지 않음) 검사 후 bcrypt 해시로만 저장. 비밀번호 확인은 화면에서만 쓰고 보내지 않음. 로그인 필요 없음 |
 
 > **검사 규칙** — 아이디: 4~20자, 영문·숫자만. 이름: 1~20자, 문자 제한 없음, 중복 허용. 비밀번호: 8~64자, 아스키 33~126번 문자만(공백·한글 불가), 필수 조합 없음.
+> **비밀번호는 앞뒤 공백을 지우지 않습니다** (공통 규칙 0-1의 예외). 없음·`null`·빈 문자열 `""`이면 `REQUIRED_PASSWORD`, 그 밖에는 입력 그대로 TYPE → LENGTH → FORMAT 순서로 검사합니다. 공백은 아스키 32번이라 길이를 통과하면 `INVALID_PASSWORD_FORMAT`입니다.
+>
+> | 입력 | 응답 code | 이유 |
+> |---|---|---|
+> | `""` | `REQUIRED_PASSWORD` | 빈 문자열 |
+> | `"   "` (공백 3개) | `INVALID_PASSWORD_LENGTH` | 공백뿐이어도 REQUIRED가 아님. 3자 < 8자 |
+> | `" abcdefg"` (공백 + 7자) | `INVALID_PASSWORD_FORMAT` | 공백을 지우지 않아 8자 → 길이 통과, 공백 불가 |
+>
 > 아이디 중복은 미리 조회하지 않고 DB의 UNIQUE 제약 위반(1062)을 409로 바꿔 응답합니다. 같은 아이디로 동시에 가입해도 1건만 성공합니다.
 > 가입해도 자동 로그인하지 않습니다(쿠키를 주지 않음). 화면은 로그인 탭으로 바꾸고 응답의 `loginId`(소문자로 바뀐 값)를 아이디 칸에 채웁니다.
 
@@ -134,9 +142,10 @@
 
 | Request method | url | body | 설명 |
 |---|---|---|---|
-| POST | `/api/auth/login` | `loginId: String,`<br>`password: String` | 필수: loginId, password. 아이디는 회원가입과 같게 앞뒤 공백 제거·소문자 변환 후 조회하고, 비밀번호는 필수값·문자열 타입만 확인한 뒤 원문을 `bcrypt.compare()`로 비교 (길이·형식 검사는 하지 않음). 로그인 필요 없음 |
+| POST | `/api/auth/login` | `loginId: String,`<br>`password: String` | 필수: loginId, password. 아이디는 회원가입과 같게 앞뒤 공백 제거·소문자 변환 후 조회하고, 비밀번호는 필수값·문자열 타입만 확인한 뒤 원문을 앞뒤 공백도 지우지 않고 그대로 `bcrypt.compare()`로 비교 (길이·형식 검사는 하지 않음). 로그인 필요 없음 |
 
-> 아이디·비밀번호 모두 **필수값과 문자열 타입만** 검사합니다. 형식이 틀린 아이디는 어차피 가입될 수 없으므로 조회에 실패해 401이 됩니다. 아이디 미존재와 비밀번호 불일치는 모두 `INVALID_LOGIN_ID_OR_PASSWORD`로 통일합니다 (어떤 아이디가 가입되어 있는지 드러내지 않음). 없는 아이디여도 미리 만든 가짜 해시로 `bcrypt.compare()`를 수행해, 응답 시간 차이로도 드러나지 않게 합니다.
+> 아이디·비밀번호 모두 **필수값과 문자열 타입만** 검사합니다. 형식이 틀린 아이디는 어차피 가입될 수 없으므로 조회에 실패해 401이 됩니다.
+> 비밀번호의 필수값은 없음·`null`·빈 문자열 `""`만입니다(AUTH-01과 같은 예외). 공백뿐인 값(`"   "`)도 그대로 비교해 401이 됩니다. 아이디 미존재와 비밀번호 불일치는 모두 `INVALID_LOGIN_ID_OR_PASSWORD`로 통일합니다 (어떤 아이디가 가입되어 있는지 드러내지 않음). 없는 아이디여도 미리 만든 가짜 해시로 `bcrypt.compare()`를 수행해, 응답 시간 차이로도 드러나지 않게 합니다.
 > 응답 `data`는 AUTH-03 내 정보 조회와 같은 모양입니다. 토큰은 프론트가 읽을 수 없으므로 로그인한 사람이 누구인지는 body로 알려줍니다.
 > 성공하면 Access Token(JWT, 내용은 사용자 ID만, 30분)을 쿠키로 보냅니다. **응답 body에는 토큰을 담지 않습니다.**
 > `Set-Cookie: access_token=<JWT>; HttpOnly; SameSite=Lax; Path=/; Max-Age=1800` (배포 환경 HTTPS에서는 `Secure` 추가)
@@ -502,4 +511,5 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02) |
 | v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 (NOTICE ① 본문 앞뒤 공백 제거, ② 필드 이름 content) |

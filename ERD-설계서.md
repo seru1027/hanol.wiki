@@ -1,6 +1,6 @@
 # ERD 설계서
 
-> **v0.2** (🟡 멘토 피드백 반영 중, [이슈 #1](https://github.com/seru1027/35cheol/issues/1)) · 2026-10-08 · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
+> **v0.2** · 2026-10-08 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력) · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
 > 기준 문서: [[API 명세서|API-명세서]] v0.2. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 

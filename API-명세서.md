@@ -57,8 +57,15 @@
 
 | status | code | 언제 |
 |---|---|---|
+| 400 | `INVALID_JSON` | 요청 body가 JSON 문법에 맞지 않음 (예: 중괄호 하나 누락, 끝에 쉼표) |
 | 401 | `UNAUTHORIZED` | 로그인이 필요한 API에 쿠키가 없거나, 토큰이 위조·만료됐거나, 토큰의 사용자가 없음 |
+| 404 | `NOT_FOUND` | 없는 주소이거나, 주소는 있지만 그 Method가 없음 (예: `GET /api/orgz`, `DELETE /api/auth/me`) |
 | 500 | `INTERNAL_SERVER_ERROR` | 서버·DB 오류 (예상하지 못한 모든 실패) |
+
+> **어떤 실패든 위 응답 형식(0-2)의 JSON으로 답합니다.** Express 기본 동작은 HTML 에러 페이지라, 프론트의 `res.json()`이 실패해 `code`를 읽지 못합니다.
+> 구현: 모든 라우터 뒤에 ① 어느 라우터에도 맞지 않은 요청을 `NOT_FOUND`로 답하는 함수, ② 맨 끝에 에러 처리 함수 하나를 둡니다. ②는 어디서 난 에러든 받아서 JSON 문법 오류는 `INVALID_JSON`, 나머지는 `INTERNAL_SERVER_ERROR`로 바꿔 응답합니다.
+> `INVALID_JSON`·`NOT_FOUND`는 API에 도착하기 전에 나는 에러라 API별 응답 표에는 적지 않습니다. `NOT_FOUND`는 **주소 자체가 없음**이고, `ORG_NOT_FOUND`·`NOTICE_NOT_FOUND`는 주소는 맞는데 **대상이 없음**입니다.
+> body가 아예 없는 요청(빈 body, `Content-Type` 없음)은 JSON 오류가 아니라 빈 객체 `{}`로 보고 검사합니다 → 첫 필수 필드의 `REQUIRED_*` 400.
 
 **조직 API 공통 에러** — URL에 조직 ID가 있는 모든 API(`/api/orgs/:orgId/...`)가 아래 순서로 검사합니다.
 
@@ -511,5 +518,5 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02) |
+| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). ② 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4) |
 | v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 (NOTICE ① 본문 앞뒤 공백 제거, ② 필드 이름 content) |

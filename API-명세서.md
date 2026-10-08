@@ -15,6 +15,8 @@
 | 기본 주소 | 모든 API는 `/api`로 시작 (프론트 화면 URL과 분리) |
 | 요청·응답 형식 | JSON (`Content-Type: application/json`) |
 | 인증 | 로그인하면 Access Token(30분)을 `access_token` 쿠키(HttpOnly, SameSite=Lax)로 받음. 이후 요청은 브라우저가 쿠키를 자동으로 보냄 |
+| 배포 조건 | **프론트와 백엔드는 같은 사이트로 배포**: 같은 도메인, 또는 프론트 서버가 `/api`를 백엔드로 넘겨주는 프록시. `SameSite=Lax` 쿠키는 다른 사이트로 가는 요청에 실리지 않으므로, 주소가 완전히 다르면(예: `xxx.vercel.app` → `yyy.onrender.com`) 로그인은 200인데 다음 요청부터 모든 API가 401 |
+| 개발 환경 | 프론트 `localhost:5173` → 백엔드 `localhost:4000`. 포트만 달라 같은 사이트라 쿠키는 실리지만, 출처(origin)가 달라 CORS 설정이 필요: 서버는 `http://localhost:5173` 출처와 credentials를 허용하고, 프론트 요청은 `credentials: 'include'` |
 | 이름 표기 | 요청·응답 JSON은 camelCase (`loginId`), DB 칼럼은 snake_case (`login_id`) |
 | 요청 body | 서버는 명세에 적힌 값만 골라 받고, 나머지는 무시 |
 | 시각 | UTC, ISO 8601 문자열 (`"2026-10-05T09:30:00.000Z"`). 화면이 브라우저 시간대로 바꿔 표시 |
@@ -518,5 +520,5 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). ② 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4) |
+| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). ② 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4). ③ 쿠키 인증의 배포 조건(같은 사이트)과 개발 환경 CORS·credentials (0-1) |
 | v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 (NOTICE ① 본문 앞뒤 공백 제거, ② 필드 이름 content) |

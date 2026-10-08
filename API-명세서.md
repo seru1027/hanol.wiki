@@ -259,15 +259,16 @@
 
 | Request method | url | body | 설명 |
 |---|---|---|---|
-| GET | `/api/orgs/:orgId` | 없음 | 동아리 하나의 기본 정보 (동아리 홈 진입). 로그인 필요, 그 동아리의 ACTIVE 회원만 |
+| GET | `/api/orgs/:orgId` | 없음 | 동아리 홈 진입 확인: 내가 이 동아리의 ACTIVE 회원인지와 내 역할. 로그인 필요, 그 동아리의 ACTIVE 회원만 |
 
 > **멤버십 미들웨어를 처음 만드는 API입니다.** 위의 조직 API 공통 에러 ①~③을 그대로 따릅니다. 미들웨어는 통과하면 요청에 내 멤버십(역할·상태)을 붙이고, 이후 모든 조직 API가 재사용합니다.
 > 응답의 `myRole`은 화면 표시용입니다(버튼 보이기·숨기기). 실제 권한 검사는 서버가 각 기능에서 합니다.
+> **동아리 이름은 담지 않습니다.** 화면은 동아리명을 ORG-02 내 조직 목록에서 찾습니다(화면정의서 결정 P). 응답은 이미 가진 값(형식 검사를 통과해 숫자로 바꾼 URL의 조직 ID, 멤버십 미들웨어가 읽은 내 역할)만으로 만들어 추가 SQL이 없습니다.
 > 동아리 홈의 공지·멤버·가입 관리 박스는 이 응답에 담지 않고, 기능별 API(NOTICE-01, MEMBER-01, JOIN-03)를 따로 호출합니다.
 
 | Response status | data |
 |---|---|
-| 200 | `{ "status":200, "code":"GET_ORG_SUCCESS", "message":null, "data":{ "orgId":3, "name":"코딩 동아리", "myRole":"OWNER" } }` |
+| 200 | `{ "status":200, "code":"GET_ORG_SUCCESS", "message":null, "data":{ "orgId":3, "myRole":"OWNER" } }` |
 | 400 | `{ "status":400, "code":"INVALID_ORG_ID", "message":null, "data":null }` |
 | 401 | `{ "status":401, "code":"UNAUTHORIZED", "message":null, "data":null }` |
 | 403 | `{ "status":403, "code":"MEMBERSHIP_PENDING", "message":null, "data":null }` |
@@ -522,5 +523,5 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). ② 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4). ③ 쿠키 인증의 배포 조건(같은 사이트)과 개발 환경 CORS·credentials (0-1). ⑦ 로그인 에러 통일의 목적을 "아이디 존재 숨김"에서 "비밀번호 추측에 힌트 주지 않기"로 정정, 가짜 해시 비교는 학습용으로 유지 (AUTH-02) |
+| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ① 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). ② 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4). ③ 쿠키 인증의 배포 조건(같은 사이트)과 개발 환경 CORS·credentials (0-1). ⑦ 로그인 에러 통일의 목적을 "아이디 존재 숨김"에서 "비밀번호 추측에 힌트 주지 않기"로 정정, 가짜 해시 비교는 학습용으로 유지 (AUTH-02). ④ ORG-03 응답에서 `name` 제거 → `{ orgId, myRole }`, 동아리명은 ORG-02에서 (ORG-03) |
 | v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 (NOTICE ① 본문 앞뒤 공백 제거, ② 필드 이름 content) |

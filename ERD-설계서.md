@@ -1,7 +1,7 @@
 # ERD 설계서
 
-> **v0.1** · 2026-10-06 · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
-> 기준 문서: [[API 명세서|API-명세서]] v0.1. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
+> **v0.2** (🟡 멘토 피드백 반영 중, [이슈 #1](https://github.com/seru1027/35cheol/issues/1)) · 2026-10-08 · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
+> 기준 문서: [[API 명세서|API-명세서]] v0.2. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 
 ---
@@ -134,7 +134,7 @@ CREATE TABLE users (
 
 ## 2. organizations 테이블
 
-API 명세: ORG-01(조직 생성), ORG-02(내 조직 목록), ORG-03(조직 조회), JOIN-01(초대 코드 발급·조회), JOIN-02(가입 신청) 반영
+API 명세: ORG-01(조직 생성), ORG-02(내 조직 목록), JOIN-01(초대 코드 발급·조회), JOIN-02(가입 신청) 반영
 
 ```sql
 CREATE TABLE organizations (
@@ -166,14 +166,15 @@ CREATE TABLE organizations (
 - JOIN-01 발급: `UPDATE organizations SET invite_code = ? WHERE id = ?` → 덮어쓰므로 이전 코드는 이 순간 무효. 이미 들어온 신청(`memberships` 행)은 코드와 연결되어 있지 않아 그대로 남습니다.
 - JOIN-01 조회: `SELECT invite_code FROM organizations WHERE id = ?`
 - JOIN-02: `SELECT id, name FROM organizations WHERE invite_code = ?` (입력은 앞뒤 공백 제거·대문자 변환) → 0행이면 404 `INVITE_CODE_NOT_FOUND`. 재발급으로 무효가 된 코드도 여기서 0행입니다. `uq_organizations_invite_code`가 인덱스 역할을 합니다.
-- ORG-02·ORG-03의 `name`은 `memberships`와 JOIN해서 읽습니다. 조직이 없거나 내가 회원이 아닐 때의 404 `ORG_NOT_FOUND`는 이 테이블이 아니라 `memberships`(멤버십 미들웨어)에서 나옵니다 → 3. memberships
+- ORG-02의 `name`은 `memberships`와 JOIN해서 읽습니다.
+- ORG-03(조직 조회)은 이 테이블을 읽지 않습니다. 응답 `{ orgId, myRole }`은 URL의 조직 ID와 멤버십 미들웨어가 읽은 `memberships.role`로 만들고, 조직이 없거나 내가 회원이 아닐 때의 404 `ORG_NOT_FOUND`도 `memberships`에서 나옵니다 → 3. memberships
 
 **응답 필드 ↔ 칼럼**
 
 | 응답 필드 | 칼럼 | API |
 |---|---|---|
-| `orgId` | `id` | ORG-01·02·03, JOIN-02 |
-| `name` | `name` | ORG-02·03, JOIN-02 |
+| `orgId` | `id` | ORG-01·02, JOIN-02 (ORG-03은 URL의 조직 ID) |
+| `name` | `name` | ORG-02, JOIN-02 |
 | `inviteCode` | `invite_code` | JOIN-01 |
 
 - `created_at`은 MVP 응답에 담지 않습니다.
@@ -355,4 +356,5 @@ CREATE TABLE notices (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). ④ ORG-03이 `organizations`를 읽지 않음 (API 명세서 ORG-03에서 `name` 제거): organizations의 반영 API·SQL 조건·응답 필드에서 ORG-03 제외 |
 | v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답 · SQL 조건 → 응답)으로 MVP 테이블 4개 작성. `notices.body` → `content`(API 명세서 NOTICE ②), D8 상태–역할 `CHECK`, D9 `authorName`은 현재 이름. 로컬 MySQL 임시 DB에서 실행·제약 위반 확인 |

@@ -1,6 +1,6 @@
 # API 명세서
 
-> **v0.2** · 2026-10-08 · MVP API 18개 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력)
+> **v0.3** · 2026-10-13 · MVP API 18개 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력)
 > 기준 문서: Figma `02 기능정의서` (MVP 17개). 이 명세서의 API ID는 기능정의서의 기능 ID와 같습니다.
 > **기능 17개 = API 18개**: JOIN-01(초대 코드) 기능 하나가 발급(POST)·조회(GET) API 2개라 하나 많습니다. 새 ID는 이미 예약한 ID와 겹치지 않게 정합니다 (예: JOIN-05 = 가입 거절, [[ERD 설계서|ERD-설계서]] 이후 단계).
 > 이 명세서를 기준으로 만든 DB 설계: [[ERD 설계서|ERD-설계서]]
@@ -17,7 +17,7 @@
 | 요청·응답 형식 | JSON (`Content-Type: application/json`) |
 | 인증 | 로그인하면 Access Token(30분)을 `access_token` 쿠키(HttpOnly, SameSite=Lax)로 받음. 이후 요청은 브라우저가 쿠키를 자동으로 보냄 |
 | 배포 조건 | **프론트와 백엔드는 같은 사이트로 배포**: 같은 도메인, 또는 프론트 서버가 `/api`를 백엔드로 넘겨주는 프록시. `SameSite=Lax` 쿠키는 다른 사이트로 가는 요청에 실리지 않으므로, 주소가 완전히 다르면(예: `xxx.vercel.app` → `yyy.onrender.com`) 로그인은 200인데 다음 요청부터 모든 API가 401 |
-| 개발 환경 | 프론트 `localhost:5173` → 백엔드 `localhost:4000`. 포트만 달라 같은 사이트라 쿠키는 실리지만, 출처(origin)가 달라 CORS 설정이 필요: 서버는 `http://localhost:5173` 출처와 credentials를 허용하고, 프론트 요청은 `credentials: 'include'` |
+| 개발 환경 | 프론트 `localhost:5173` → 백엔드 `localhost:4000`. 포트만 달라 같은 사이트라 쿠키는 실리지만, 출처(origin)가 달라 CORS 설정이 필요: 서버는 `http://localhost:5173` 출처와 credentials를 허용하고, 프론트 요청은 `credentials: 'include'`. **cors 미들웨어는 모든 라우터와 `NOT_FOUND` 함수보다 앞에 둡니다**: 브라우저는 JSON POST·PUT·DELETE 전에 OPTIONS 사전 요청(preflight)을 먼저 보내는데, CORS가 뒤에 있으면 이 요청이 `NOT_FOUND`로 끝나 실제 요청이 나가지 않고, CORS 헤더가 없는 에러 응답은 브라우저가 읽지 못합니다 |
 | 이름 표기 | 요청·응답 JSON은 camelCase (`loginId`), DB 칼럼은 snake_case (`login_id`) |
 | 요청 body | 서버는 명세에 적힌 값만 골라 받고, 나머지는 무시 |
 | 시각 | UTC, ISO 8601 문자열 (`"2026-10-05T09:30:00.000Z"`). 화면이 브라우저 시간대로 바꿔 표시 |
@@ -61,13 +61,16 @@
 | status | code | 언제 |
 |---|---|---|
 | 400 | `INVALID_JSON` | 요청 body가 JSON 문법에 맞지 않음 (예: 중괄호 하나 누락, 끝에 쉼표) |
+| 400 | `BAD_REQUEST` | 그 밖의 요청 형식 오류 (예: `Content-Length`와 실제 body 길이가 다름). 드묾 |
+| 413 | `PAYLOAD_TOO_LARGE` | 요청 body가 100KB(`express.json()` 기본 한도)를 넘음 |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | body의 문자 인코딩(charset)이나 압축 방식(`Content-Encoding`)을 서버가 지원하지 않음 |
 | 401 | `UNAUTHORIZED` | 로그인이 필요한 API에 쿠키가 없거나, 토큰이 위조·만료됐거나, 토큰의 사용자가 없음 |
 | 404 | `NOT_FOUND` | 없는 주소이거나, 주소는 있지만 그 Method가 없음 (예: `GET /api/orgz`, `DELETE /api/auth/me`) |
 | 500 | `INTERNAL_SERVER_ERROR` | 서버·DB 오류 (예상하지 못한 모든 실패) |
 
 > **어떤 실패든 위 응답 형식(0-2)의 JSON으로 답합니다.** Express 기본 동작은 HTML 에러 페이지라, 프론트의 `res.json()`이 실패해 `code`를 읽지 못합니다.
-> 구현: 모든 라우터 뒤에 어느 라우터에도 맞지 않은 요청을 `NOT_FOUND`로 답하는 함수를, 맨 끝에 에러 처리 함수 하나를 둡니다. 에러 처리 함수는 어디서 난 에러든 받아서 JSON 문법 오류는 `INVALID_JSON`, 나머지는 `INTERNAL_SERVER_ERROR`로 바꿔 응답합니다.
-> `INVALID_JSON`·`NOT_FOUND`는 API에 도착하기 전에 나는 에러라 API별 응답 표에는 적지 않습니다. `NOT_FOUND`는 **주소 자체가 없음**이고, `ORG_NOT_FOUND`·`NOTICE_NOT_FOUND`는 주소는 맞는데 **대상이 없음**입니다.
+> 구현: 모든 라우터 뒤에 어느 라우터에도 맞지 않은 요청을 `NOT_FOUND`로 답하는 함수를, 맨 끝에 에러 처리 함수 하나를 둡니다. 에러 처리 함수는 어디서 난 에러든 받아서 이렇게 바꿔 응답합니다: `err.type === 'entity.parse.failed'`(JSON 문법 오류)는 `INVALID_JSON`. **그 밖의 요청 오류(`err.status`가 4xx)는 원래 상태 코드를 유지**합니다(413 `entity.too.large` → `PAYLOAD_TOO_LARGE`, 415 `charset.unsupported`·`encoding.unsupported` → `UNSUPPORTED_MEDIA_TYPE`, 나머지 400 → `BAD_REQUEST`). 상태 코드가 없거나 5xx인 에러만 `INTERNAL_SERVER_ERROR`입니다. 요청한 쪽 잘못을 500(서버 잘못)으로 바꾸지 않기 위해서입니다.
+> `INVALID_JSON`·`BAD_REQUEST`·`PAYLOAD_TOO_LARGE`·`UNSUPPORTED_MEDIA_TYPE`·`NOT_FOUND`는 API에 도착하기 전에 나는 에러라 API별 응답 표에는 적지 않습니다. `NOT_FOUND`는 **주소 자체가 없음**이고, `ORG_NOT_FOUND`·`NOTICE_NOT_FOUND`는 주소는 맞는데 **대상이 없음**입니다.
 > body가 아예 없는 요청(빈 body, `Content-Type` 없음)은 JSON 오류가 아니라 빈 객체 `{}`로 보고 검사합니다 → 첫 필수 필드의 `REQUIRED_*` 400.
 
 **조직 API 공통 에러** — URL에 조직 ID가 있는 모든 API(`/api/orgs/:orgId/...`)가 아래 순서로 검사합니다. 문서마다 번호가 달라 헷갈리지 않도록 검사는 **번호 대신 이름으로 부릅니다** (기능정의서·ERD 설계서·`schema.sql` 공통).
@@ -77,8 +80,8 @@
 | 검사 | status | code | 언제 | 어디서 |
 |---|---|---|---|---|
 | 로그인 | 401 | `UNAUTHORIZED` | 위와 같음 | 인증 미들웨어 |
-| ID 형식 | 400 | `INVALID_ORG_ID` | URL의 조직 ID가 1 이상의 정수가 아님 (`abc`, `0`, `-1`, `1.5`) | 모든 조직 API |
-| ID 형식 | 400 | `INVALID_MEMBERSHIP_ID`, `INVALID_NOTICE_ID` | URL의 멤버십 ID(JOIN-04)·공지 ID(NOTICE-02·04·05)가 1 이상의 정수가 아님. 조직 ID 다음에 검사 | 그 ID가 URL에 있는 API |
+| ID 형식 | 400 | `INVALID_ORG_ID` | URL의 조직 ID가 1 이상의 정수가 아님: 문자열 그대로 정규식 `^[1-9][0-9]*$`로 검사 (`abc`, `0`, `-1`, `1.5`, `01`, `1e3`, `+1`, ` 1`, `1.0` 모두 400). `Number()`로 바꿔 검사하면 `01`·`1e3`·`+1`·` 1`·`1.0`이 통과함 | 모든 조직 API |
+| ID 형식 | 400 | `INVALID_MEMBERSHIP_ID`, `INVALID_NOTICE_ID` | URL의 멤버십 ID(JOIN-04)·공지 ID(NOTICE-02·04·05)가 1 이상의 정수가 아님 (같은 정규식). 조직 ID 다음에 검사 | 그 ID가 URL에 있는 API |
 | 멤버십 | 404 | `ORG_NOT_FOUND` | 없는 조직, 또는 내가 ACTIVE·PENDING이 아닌 조직 (멤버십 없음·REJECTED 등). 존재를 드러내지 않도록 같은 응답 | 멤버십 미들웨어 |
 | 멤버십 | 403 | `MEMBERSHIP_PENDING` | 가입 승인 대기 중 (PENDING). 프론트는 ‘승인 대기중’ 안내 | 멤버십 미들웨어 |
 | 역할 | 403 | `INSUFFICIENT_ROLE` | 회장·운영진 전용 API에 일반 회원(MEMBER)이 요청 | 역할 미들웨어 (허용 역할이 정해진 API만) |
@@ -165,7 +168,7 @@
 > 아이디·비밀번호 모두 **필수값과 문자열 타입만** 검사합니다. 형식이 틀린 아이디는 어차피 가입될 수 없으므로 조회에 실패해 401이 됩니다.
 > 비밀번호의 필수값은 없음·`null`·빈 문자열 `""`만입니다(AUTH-01과 같은 예외). 공백뿐인 값(`"   "`)도 그대로 비교해 401이 됩니다.
 > 아이디 미존재와 비밀번호 불일치는 모두 `INVALID_LOGIN_ID_OR_PASSWORD`로 통일합니다. **목적은 비밀번호를 맞춰보려는 시도에 "아이디는 맞았다"는 힌트를 주지 않는 것입니다.** 아이디 존재 자체를 숨기지는 못합니다: 회원가입은 사용자 편의상 이미 있는 아이디에 409 `LOGIN_ID_ALREADY_EXISTS`를 돌려주므로, 가입 화면에서 아이디가 있는지 확인할 수 있습니다.
-> 없는 아이디여도 미리 만든 가짜 해시로 `bcrypt.compare()`를 수행해(B2), 두 경우의 응답 시간도 같게 맞춥니다. 위 이유로 보안 효과는 제한적이지만, 응답 시간으로 정보가 새는 경로를 다뤄 보는 학습용으로 유지합니다.
+> 없는 아이디여도 가짜 해시로 `bcrypt.compare()`를 수행해(B2), 두 경우의 응답 시간도 같게 맞춥니다. **가짜 해시는 실제 저장 해시와 같은 cost로 서버 시작 때 한 번 만들어 둔 유효한 bcrypt 해시**여야 합니다. cost가 다르거나 bcrypt 형식이 아닌 문자열이면 비교가 바로 끝나(멘토 실측: 같은 cost 약 56~57ms, 다른 cost 약 0.9ms, 아무 문자열 약 0.1ms) 시간 차이가 그대로 드러납니다. 위 이유로 보안 효과는 제한적이지만, 응답 시간으로 정보가 새는 경로를 다뤄 보는 학습용으로 유지합니다.
 > 응답 `data`는 AUTH-03 내 정보 조회와 같은 모양입니다. 토큰은 프론트가 읽을 수 없으므로 로그인한 사람이 누구인지는 body로 알려줍니다.
 > 성공하면 Access Token(JWT, 내용은 사용자 ID만, 30분)을 쿠키로 보냅니다. **응답 body에는 토큰을 담지 않습니다.**
 > `Set-Cookie: access_token=<JWT>; HttpOnly; SameSite=Lax; Path=/; Max-Age=1800` (배포 환경 HTTPS에서는 `Secure` 추가)
@@ -210,7 +213,8 @@
 | POST | `/api/auth/logout` | 없음 | 토큰 쿠키를 만료시켜 로그아웃. 로그인 필요 없음 (쿠키가 없거나 만료돼도 처리). 상태를 바꾸는 요청이라 GET 불가 |
 
 > 서버는 로그인 때와 **같은 이름·경로·옵션**으로 쿠키를 만료시킵니다.
-> `Set-Cookie: access_token=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` (배포 환경에서는 `Secure` 추가)
+> `Set-Cookie: access_token=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` 또는 과거 날짜의 `Expires` (배포 환경에서는 `Secure` 추가)
+> 구현은 `res.clearCookie('access_token', { httpOnly: true, sameSite: 'lax', path: '/' })`입니다. Express는 이것을 `Max-Age=0` 대신 `Expires=Thu, 01 Jan 1970 00:00:00 GMT`로 보냅니다. 둘 다 브라우저에서 쿠키를 지우므로 어느 쪽이든 맞는 응답이고, 확인은 헤더 문자열이 아니라 로그아웃 뒤 `GET /api/auth/me`가 401인지로 합니다.
 > 서버에 저장된 토큰이 없으므로 서버에서 지울 것은 없습니다. 한계: 이미 복사된 토큰은 30분 만료까지 유효합니다(차단 목록은 범위 밖).
 > 이미 로그아웃된 상태여도 결과가 같으므로 성공입니다(멱등성). 그래서 인증 미들웨어를 거치지 않고, 401이 없습니다.
 
@@ -532,5 +536,6 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.3 | 2026-10-13 | 멘토 2차 피드백 반영 ([이슈 #1 승인 코멘트](https://github.com/seru1027/35cheol/issues/1)의 "사소한 것"). 5-2: 에러 처리 함수는 요청 오류(4xx)의 원래 상태 코드를 유지, 공통 에러에 `400 BAD_REQUEST`·`413 PAYLOAD_TOO_LARGE`·`415 UNSUPPORTED_MEDIA_TYPE` 추가, JSON 오타는 `err.type === 'entity.parse.failed'`로 구분 (0-4). 5-3: cors 미들웨어는 모든 라우터와 `NOT_FOUND`보다 앞 (0-1). 5-4: 가짜 해시는 같은 cost의 유효한 bcrypt 해시 (AUTH-02). 5-5: ID 형식은 정규식 `^[1-9][0-9]*$` (0-4). 5-6: 로그아웃 쿠키는 `Max-Age=0` 또는 과거 날짜의 `Expires`, 구현은 `res.clearCookie` (AUTH-04) |
 | v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). 피드백 1: 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). 피드백 2: 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4). 피드백 3: 쿠키 인증의 배포 조건(같은 사이트)과 개발 환경 CORS·credentials (0-1). 피드백 7: 로그인 에러 통일의 목적을 "아이디 존재 숨김"에서 "비밀번호 추측에 힌트 주지 않기"로 정정, 가짜 해시 비교는 학습용으로 유지 (AUTH-02). 피드백 4: ORG-03 응답에서 `name` 제거 → `{ orgId, myRole }`, 동아리명은 ORG-02에서 (ORG-03). 피드백 5: 검사 단계를 번호 대신 이름으로(로그인 → ID 형식 → 멤버십 → 역할 → 입력값 → 데이터 격리 → 비즈니스 규칙, ‘입력값’은 멘토 목록에 더해 기존 순서를 이름으로 적음), 멤버십·공지 ID 형식 검사를 멤버십 검사 앞으로 이동 (0-4, ORG-03, JOIN-01·03·04, MEMBER-01, NOTICE-01~05). 피드백 8: 기능 17개 = API 18개 설명 (머리말) |
 | v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 (NOTICE ① 본문 앞뒤 공백 제거, ② 필드 이름 content) |

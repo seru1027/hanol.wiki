@@ -1,6 +1,6 @@
 # API 명세서
 
-> **v0.3** · 2026-10-13 · MVP API 18개 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력)
+> **v0.4** · 2026-10-27 · MVP API 18개 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력)
 > 기준 문서: Figma `02 기능정의서` (MVP 17개). 이 명세서의 API ID는 기능정의서의 기능 ID와 같습니다.
 > **기능 17개 = API 18개**: JOIN-01(초대 코드) 기능 하나가 발급(POST)·조회(GET) API 2개라 하나 많습니다. 새 ID는 이미 예약한 ID와 겹치지 않게 정합니다 (예: JOIN-05 = 가입 거절, [[ERD 설계서|ERD-설계서]] 이후 단계).
 > 이 명세서를 기준으로 만든 DB 설계: [[ERD 설계서|ERD-설계서]]
@@ -255,7 +255,7 @@
 | GET | `/api/orgs` | 없음 | 내가 속한(가입 신청 중 포함) 동아리 목록. 로그인 필요. 사용자는 토큰에서만 꺼냄 (요청으로 사용자 ID를 받지 않음) |
 
 > 내 멤버십이 **ACTIVE·PENDING**인 조직만 담습니다 (REJECTED 표시는 가입 거절 기능 때, 탈퇴·추방은 핵심 기능 단계).
-> `memberships`와 `organizations`를 JOIN해서 조회합니다. 정렬은 `requested_at` 오름차순 (먼저 들어간 동아리가 앞).
+> `memberships`와 `organizations`를 JOIN해서 조회합니다. 정렬은 `requested_at` 오름차순 (먼저 들어간 동아리가 앞), 같은 초면 `id` 오름차순 (`ORDER BY m.requested_at, m.id` — 같은 초에 들어간 동아리도 순서가 고정되게).
 > PENDING 조직도 같은 항목을 담지만 조직 데이터(공지·회원 등)는 담지 않습니다. PENDING이면 `myRole`은 `null`입니다 (DB 설계 D2).
 > 0개면 빈 배열입니다 (404 아님). 메인 화면과 햄버거바가 같은 API를 씁니다.
 
@@ -367,7 +367,7 @@
 > 조직 API 공통 에러 로그인 → ID 형식 → 멤버십 → 역할을 따릅니다.
 > 신청(PENDING)과 회원(ACTIVE)은 같은 `memberships` 테이블이지만 보는 사람·권한·항목·정렬이 달라서, `?status=` 필터 대신 기능마다 URL을 따로 둡니다 (회원 목록은 MEMBER-01 `/members`).
 > SQL에 조직 ID 조건을 반드시 겁니다: `WHERE m.org_id = ? AND m.status = 'PENDING'` → 다른 조직의 신청은 섞이지 않습니다. REJECTED·ACTIVE는 담지 않습니다.
-> 정렬은 `requested_at` 오름차순(오래된 신청 먼저). 0건이면 빈 목록입니다.
+> 정렬은 `requested_at` 오름차순(오래된 신청 먼저), 같은 초면 `id` 오름차순(`ORDER BY m.requested_at, m.id`). 0건이면 빈 목록입니다.
 > 가입 관리 박스의 대기 건수는 이 목록의 개수를 씁니다(건수 전용 API 없음). 각 항목의 `membershipId`는 JOIN-04 승인에 씁니다.
 
 | Response status | data |
@@ -409,7 +409,7 @@
 
 > 조직 API 공통 에러 로그인 → ID 형식 → 멤버십을 따릅니다 (역할 검사 없음).
 > SQL: `WHERE m.org_id = ? AND m.status = 'ACTIVE'`. PENDING은 JOIN-03 신청 목록에서 봅니다.
-> 정렬: 역할 순(`ORDER BY m.role` → 회장·운영진·회원, DB 설계 D3), 같은 역할 안에서는 `joined_at` 오름차순(가입 순).
+> 정렬: 역할 순(`ORDER BY m.role` → 회장·운영진·회원, DB 설계 D3), 같은 역할 안에서는 `joined_at` 오름차순(가입 순), 같은 초면 `id` 오름차순(`ORDER BY m.role, m.joined_at, m.id`).
 > 같은 API에서 멤버십 미들웨어가 붙인 **내 역할**을 보고 항목을 고릅니다. 일반 회원 응답에서는 항목을 서버가 아예 빼고 보냅니다(프론트에서 숨기기 아님). 새 역할이 생겨도 기본은 일반 회원 항목(넣는 목록).
 >
 > | 내 역할 | 항목 |
@@ -536,6 +536,7 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.4 | 2026-10-27 | 구현 5단계(ORG-02)에서 정렬 동점 처리 추가. `DATETIME`은 초 단위라 같은 초의 행은 순서가 정해지지 않으므로, NOTICE-01(`created_at DESC, id DESC`)과 같게 마지막 기준으로 `id`를 붙임: ORG-02 `ORDER BY m.requested_at, m.id`, JOIN-03 `ORDER BY m.requested_at, m.id`, MEMBER-01 `ORDER BY m.role, m.joined_at, m.id`. 응답 형식은 그대로 |
 | v0.3 | 2026-10-13 | 멘토 2차 피드백 반영 ([이슈 #1 승인 코멘트](https://github.com/seru1027/35cheol/issues/1)의 "사소한 것"). 5-2: 에러 처리 함수는 요청 오류(4xx)의 원래 상태 코드를 유지, 공통 에러에 `400 BAD_REQUEST`·`413 PAYLOAD_TOO_LARGE`·`415 UNSUPPORTED_MEDIA_TYPE` 추가, JSON 오타는 `err.type === 'entity.parse.failed'`로 구분 (0-4). 5-3: cors 미들웨어는 모든 라우터와 `NOT_FOUND`보다 앞 (0-1). 5-4: 가짜 해시는 같은 cost의 유효한 bcrypt 해시 (AUTH-02). 5-5: ID 형식은 정규식 `^[1-9][0-9]*$` (0-4). 5-6: 로그아웃 쿠키는 `Max-Age=0` 또는 과거 날짜의 `Expires`, 구현은 `res.clearCookie` (AUTH-04) |
 | v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). 피드백 1: 비밀번호는 앞뒤 공백 제거의 예외: 지우지 않고 그대로 검사·비교, 필수값은 없음·`null`·`""`만 (0-1, 0-3, AUTH-01, AUTH-02). 피드백 2: 공통 에러에 `400 INVALID_JSON`·`404 NOT_FOUND` 추가, 모든 실패를 JSON으로 응답, body 없는 요청은 `{}`로 보고 `REQUIRED_*` (0-4). 피드백 3: 쿠키 인증의 배포 조건(같은 사이트)과 개발 환경 CORS·credentials (0-1). 피드백 7: 로그인 에러 통일의 목적을 "아이디 존재 숨김"에서 "비밀번호 추측에 힌트 주지 않기"로 정정, 가짜 해시 비교는 학습용으로 유지 (AUTH-02). 피드백 4: ORG-03 응답에서 `name` 제거 → `{ orgId, myRole }`, 동아리명은 ORG-02에서 (ORG-03). 피드백 5: 검사 단계를 번호 대신 이름으로(로그인 → ID 형식 → 멤버십 → 역할 → 입력값 → 데이터 격리 → 비즈니스 규칙, ‘입력값’은 멘토 목록에 더해 기존 순서를 이름으로 적음), 멤버십·공지 ID 형식 검사를 멤버십 검사 앞으로 이동 (0-4, ORG-03, JOIN-01·03·04, MEMBER-01, NOTICE-01~05). 피드백 8: 기능 17개 = API 18개 설명 (머리말) |
 | v0.1 | 2026-10-05 | 공통 규칙, API 목록, AUTH-01 회원가입(A1 공백 제거, A2 응답 data 확정), AUTH-02 로그인(B1 응답 data, B2 가짜 해시 비교), AUTH-03 내 정보 조회(C1 쿠키 유지), AUTH-04 로그아웃(① 204 대신 200), ORG-01 조직 생성(① 코드에 대상), ORG-02 내 조직 목록(① 목록 감싸기), ORG-03 조직 조회 + 조직 API 공통 에러(① REJECTED 404), JOIN-01 초대 코드 발급·조회 + 역할 검사, JOIN-02 가입 신청(① URL, ② 응답 data), JOIN-03 가입 신청 목록(① `/join-requests`, ② JOIN-02 URL을 `/api/join-requests`로 변경), JOIN-04 가입 승인(① 행동 URL), MEMBER-01 회원 목록(① 가입일은 회장·운영진만), NOTICE-01 공지 목록, NOTICE-02 공지 상세, NOTICE-03~05 공지 작성·수정·삭제 — MVP 18개 모두 작성 (NOTICE ① 본문 앞뒤 공백 제거, ② 필드 이름 content) |

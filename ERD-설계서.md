@@ -1,7 +1,7 @@
 # ERD 설계서
 
-> **v0.2** · 2026-10-08 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력) · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
-> 기준 문서: [[API 명세서|API-명세서]] v0.2. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
+> **v0.3** · 2026-10-27 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력) · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
+> 기준 문서: [[API 명세서|API-명세서]] v0.4. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
 > 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
 
 ---
@@ -242,9 +242,9 @@ CREATE TABLE memberships (
   2. 1062면 `UPDATE memberships SET role = NULL, status = 'PENDING', requested_at = 지금, joined_at = NULL WHERE user_id = ? AND org_id = ? AND status NOT IN ('PENDING', 'ACTIVE')` → 바뀐 행 1개면 201 (REJECTED 행 재사용)
   3. 바뀐 행 0개면 `SELECT status ...`로 현재 상태를 보고 `PENDING` → 409 `JOIN_ALREADY_REQUESTED`, `ACTIVE` → 409 `ALREADY_ORG_MEMBER`
 - **JOIN-04 가입 승인** (데이터 격리 404 + 비즈니스 규칙 409를 한 문장으로): `UPDATE memberships SET status = 'ACTIVE', role = 'MEMBER', joined_at = 지금 WHERE id = ? AND org_id = ? AND status = 'PENDING'` → 바뀐 행 0개면 `WHERE id = ? AND org_id = ?`로 다시 조회해 없으면 404 `JOIN_REQUEST_NOT_FOUND`(없는 ID, 다른 조직의 ID), 있으면 409 `JOIN_REQUEST_ALREADY_PROCESSED`(다른 운영진이 먼저 승인).
-- **JOIN-03 신청 목록**: `WHERE m.org_id = ? AND m.status = 'PENDING' ORDER BY m.requested_at` (`users`와 JOIN해 `loginId`·`name`). `idx_memberships_org_status` 사용.
-- **MEMBER-01 회원 목록**: `WHERE m.org_id = ? AND m.status = 'ACTIVE' ORDER BY m.role, m.joined_at` (D3). `idx_memberships_org_status` 사용.
-- **ORG-02 내 조직 목록**: `WHERE m.user_id = ? AND m.status IN ('ACTIVE', 'PENDING') ORDER BY m.requested_at` (`organizations`와 JOIN해 `name`). `uq_memberships_user_org`의 왼쪽 칼럼(`user_id`)으로 찾습니다.
+- **JOIN-03 신청 목록**: `WHERE m.org_id = ? AND m.status = 'PENDING' ORDER BY m.requested_at, m.id` (`users`와 JOIN해 `loginId`·`name`). `idx_memberships_org_status` 사용.
+- **MEMBER-01 회원 목록**: `WHERE m.org_id = ? AND m.status = 'ACTIVE' ORDER BY m.role, m.joined_at, m.id` (D3). `idx_memberships_org_status` 사용.
+- **ORG-02 내 조직 목록**: `WHERE m.user_id = ? AND m.status IN ('ACTIVE', 'PENDING') ORDER BY m.requested_at, m.id` (`organizations`와 JOIN해 `name`). `uq_memberships_user_org`의 왼쪽 칼럼(`user_id`)으로 찾습니다.
 
 **API별로 바뀌는 값**
 
@@ -357,5 +357,6 @@ CREATE TABLE notices (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.3 | 2026-10-27 | API 명세서 v0.4 반영: 정렬 동점 처리. JOIN-03·MEMBER-01·ORG-02의 SQL 조건 `ORDER BY` 끝에 `m.id` 추가 (같은 초의 행도 순서 고정, NOTICE-01과 같은 방식). 기준 문서를 API 명세서 v0.4로. 테이블 정의(`CREATE TABLE`)는 바뀌지 않음 |
 | v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). 피드백 4: ORG-03이 `organizations`를 읽지 않음 (API 명세서 ORG-03에서 `name` 제거): organizations의 반영 API·SQL 조건·응답 필드에서 ORG-03 제외. 피드백 5: 검사 단계를 번호 대신 이름으로 (memberships, `schema.sql` 주석). 피드백 8: D2와 D8의 차이 명시 — REJECTED 규칙은 거절 기능(JOIN-05) 때 CHECK에 추가 (D8, memberships CHECK 주석) |
 | v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답 · SQL 조건 → 응답)으로 MVP 테이블 4개 작성. `notices.body` → `content`(API 명세서 NOTICE ②), D8 상태–역할 `CHECK`, D9 `authorName`은 현재 이름. 로컬 MySQL 임시 DB에서 실행·제약 위반 확인 |

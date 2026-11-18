@@ -1,4 +1,4 @@
-Welcome to the 35cheol wiki!
+Welcome to the 한올(Hanol) wiki!
 
 ## 설계 문서
 

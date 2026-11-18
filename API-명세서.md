@@ -1,6 +1,6 @@
 # API 명세서
 
-> **v0.5** · 2026-11-05 · MVP API 18개 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력)
+> **v0.5** · 2026-11-05 · MVP API 18개 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/hanol/issues/1), 바뀐 곳은 맨 아래 변경 이력)
 > 기준 문서: Figma `02 기능정의서` (MVP 17개). 이 명세서의 API ID는 기능정의서의 기능 ID와 같습니다.
 > **기능 17개 = API 18개**: JOIN-01(초대 코드) 기능 하나가 발급(POST)·조회(GET) API 2개라 하나 많습니다. 새 ID는 이미 예약한 ID와 겹치지 않게 정합니다 (예: JOIN-05 = 가입 거절, [[ERD 설계서|ERD-설계서]] 이후 단계).
 > 이 명세서를 기준으로 만든 DB 설계: [[ERD 설계서|ERD-설계서]]
@@ -536,6 +536,7 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.5 | 2026-11-18 | 서비스명 확정(가칭 35cheol → 한올 Hanol)으로 레포 이름이 `seru1027/hanol`로 바뀜. 머리말의 레포 링크 주소만 바꿈, 내용 변경 없음 (옛 주소는 GitHub가 새 주소로 넘겨줌. 아래 이력의 옛 링크는 그때 쓴 그대로 둠) |
 | v0.5 | 2026-11-05 | 프론트 F3(SCR-JOIN-01)에서 JOIN-02 성공 뒤 목록 갱신을 "응답을 목록에 붙임(ORG-02 재호출 없음)"에서 "ORG-02 다시 불러오기"로 바꿈. 화면정의서와 맞추고 목록 갱신 지점을 공통 레이아웃 하나로 둠. API·응답 형식은 그대로 |
 | v0.4 | 2026-10-27 | 구현 5단계(ORG-02)에서 정렬 동점 처리 추가. `DATETIME`은 초 단위라 같은 초의 행은 순서가 정해지지 않으므로, NOTICE-01(`created_at DESC, id DESC`)과 같게 마지막 기준으로 `id`를 붙임: ORG-02 `ORDER BY m.requested_at, m.id`, JOIN-03 `ORDER BY m.requested_at, m.id`, MEMBER-01 `ORDER BY m.role, m.joined_at, m.id`. 응답 형식은 그대로 |
 | v0.3 | 2026-10-13 | 멘토 2차 피드백 반영 ([이슈 #1 승인 코멘트](https://github.com/seru1027/35cheol/issues/1)의 "사소한 것"). 5-2: 에러 처리 함수는 요청 오류(4xx)의 원래 상태 코드를 유지, 공통 에러에 `400 BAD_REQUEST`·`413 PAYLOAD_TOO_LARGE`·`415 UNSUPPORTED_MEDIA_TYPE` 추가, JSON 오타는 `err.type === 'entity.parse.failed'`로 구분 (0-4). 5-3: cors 미들웨어는 모든 라우터와 `NOT_FOUND`보다 앞 (0-1). 5-4: 가짜 해시는 같은 cost의 유효한 bcrypt 해시 (AUTH-02). 5-5: ID 형식은 정규식 `^[1-9][0-9]*$` (0-4). 5-6: 로그아웃 쿠키는 `Max-Age=0` 또는 과거 날짜의 `Expires`, 구현은 `res.clearCookie` (AUTH-04) |

@@ -1,8 +1,8 @@
 # ERD 설계서
 
-> **v0.3** · 2026-10-27 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1), 바뀐 곳은 맨 아래 변경 이력) · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
+> **v0.3** · 2026-10-27 · 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/hanol/issues/1), 바뀐 곳은 맨 아래 변경 이력) · MySQL 8 / InnoDB / utf8mb4 · MVP 테이블 4개
 > 기준 문서: [[API 명세서|API-명세서]] v0.4. 테이블마다 반영한 API ID를 적고, 제약과 SQL 조건이 어떤 응답 코드의 근거인지 연결합니다.
-> 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/35cheol/blob/main/server/src/db/schema.sql)
+> 원본 SQL: [`server/src/db/schema.sql`](https://github.com/seru1027/hanol/blob/main/server/src/db/schema.sql)
 
 ---
 
@@ -357,6 +357,7 @@ CREATE TABLE notices (
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.3 | 2026-11-18 | 서비스명 확정(가칭 35cheol → 한올 Hanol)으로 레포 이름이 `seru1027/hanol`로 바뀜. 머리말의 레포 링크 주소만 바꿈, 내용 변경 없음 (옛 주소는 GitHub가 새 주소로 넘겨줌. 아래 이력의 옛 링크는 그때 쓴 그대로 둠) |
 | v0.3 | 2026-10-27 | API 명세서 v0.4 반영: 정렬 동점 처리. JOIN-03·MEMBER-01·ORG-02의 SQL 조건 `ORDER BY` 끝에 `m.id` 추가 (같은 초의 행도 순서 고정, NOTICE-01과 같은 방식). 기준 문서를 API 명세서 v0.4로. 테이블 정의(`CREATE TABLE`)는 바뀌지 않음 |
 | v0.2 | 2026-10-08 | 멘토 피드백 반영 ([이슈 #1](https://github.com/seru1027/35cheol/issues/1)). 피드백 4: ORG-03이 `organizations`를 읽지 않음 (API 명세서 ORG-03에서 `name` 제거): organizations의 반영 API·SQL 조건·응답 필드에서 ORG-03 제외. 피드백 5: 검사 단계를 번호 대신 이름으로 (memberships, `schema.sql` 주석). 피드백 8: D2와 D8의 차이 명시 — REJECTED 규칙은 거절 기능(JOIN-05) 때 CHECK에 추가 (D8, memberships CHECK 주석) |
 | v0.1 | 2026-10-06 | DB 설계서 v0.1에서 재정리. 기준 문서를 API 명세서 v0.1로 바꾸고 멘토 형식(반영 API · CREATE TABLE · 제약 → 응답 · SQL 조건 → 응답)으로 MVP 테이블 4개 작성. `notices.body` → `content`(API 명세서 NOTICE ②), D8 상태–역할 `CHECK`, D9 `authorName`은 현재 이름. 로컬 MySQL 임시 DB에서 실행·제약 위반 확인 |
